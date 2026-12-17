@@ -5,16 +5,17 @@
 #
 # It installs sideroute + sideroute-helper to /usr/local/bin, a sudoers rule that lets you run
 # only the helper's up/down/status/kill-sockets commands without a password, systemd user units,
-# a D-Bus service and (on KDE Plasma) a KWin script, then pairs with your server.
+# a D-Bus service and (on KDE Plasma) a KWin script, and a Qt desktop application.
 #
 # Options:
-#   --code CODE       pairing code (otherwise you are asked for it)
+#   --code CODE       pairing code (default: WARP)
 #   --warp            use Cloudflare WARP instead of your own server (nothing to ask)
 #   --from-source     build with cargo instead of downloading a release (default inside a checkout)
 #   --no-pair         skip pairing
 #   --uninstall       remove sideroute (keeps the pairing in /etc/sideroute)
 #   --purge           with --uninstall: also forget the pairing and the private key
 set -euo pipefail
+DESKTOP_LOCALE="${LC_ALL:-}"
 export LC_ALL=C   # stable command output and regex ranges in any locale
 
 REPO="${SIDEROUTE_REPO:-attaberuku/sideroute}"
@@ -42,12 +43,61 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-[ "$(id -u)" != 0 ] || die "run this as your normal user, not root (it uses sudo itself)"
-command -v sudo >/dev/null || die "sudo is required"
-[ -f /sys/fs/cgroup/cgroup.controllers ] || die "cgroup v2 is required (any current distribution has it)"
-systemctl --user show-environment >/dev/null 2>&1 || die "no systemd user session found (run this from your desktop session)"
+[ "$(id -u)" != 0 ] || die "run as your normal desktop user (Sideroute uses sudo)"
+immutable() { die "immutable systems are unsupported. Use a writable, systemd-based distribution."; }
+[ ! -e /run/ostree-booted ] && [ ! -e /etc/transactional-update.conf ] || immutable
+while read -r device mountpoint filesystem options rest; do
+    case "$mountpoint" in
+        /|/usr|/usr/local) [[ ",$options," != *,ro,* ]] || immutable ;;
+    esac
+done </proc/mounts
+[ -d /run/systemd/system ] || die "Sideroute needs systemd running as PID 1 and a desktop user session."
+[ -f /sys/fs/cgroup/cgroup.controllers ] || die "Sideroute needs cgroup v2 for per-program routing."
+command -v sudo >/dev/null || die "sudo is required to install the network helper"
+systemctl --user show-environment >/dev/null 2>&1 || die "no systemd user session found. Run this from your desktop."
 USER_NAME="$(id -un)"
-SUDOERS="/etc/sudoers.d/sideroute-$(printf '%s' "$USER_NAME" | tr -c 'A-Za-z0-9_-' '_')"
+USER_ID="$(id -u)"
+SUDOERS="/etc/sudoers.d/sideroute-uid-$USER_ID"
+LEGACY="/etc/sudoers.d/sideroute-$(printf '%s' "$USER_NAME" | tr -c 'A-Za-z0-9_-' '_')"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+LAUNCHER="$DATA_HOME/applications/sideroute.desktop"
+ICON="$DATA_HOME/icons/hicolor/scalable/apps/sideroute.svg"
+SHARE=/usr/local/share/sideroute
+H="$PREFIX/sideroute-helper"
+export PATH="$PATH:/usr/sbin:/sbin"
+sudo -n true 2>/dev/null || sudo -v
+sudo test ! -f /etc/sideroute/server.json || die "install the client on a separate computer from the server"
+# One machine-wide interface, key and ruleset. A second installation
+# would overwrite the first user's kill switch. Recognize pre-UID rules.
+rules="$(sudo find /etc/sudoers.d -maxdepth 1 -name 'sideroute-*' -print)"
+while IFS= read -r rule; do
+    [ -n "$rule" ] || continue
+    if [ "$rule" = "$SUDOERS" ] || [ "$rule" = "$LEGACY" ]; then
+        contents="$(sudo cat "$rule")"
+        owner=""
+        while read -r first rest; do
+            if [[ "$rest" = ALL=* ]]; then owner="$first"; fi
+        done <<<"$contents"
+        if [ "$owner" = "#$USER_ID" ] || [ "$owner" = "$USER_NAME" ]; then continue; fi
+    fi
+    die "Sideroute is installed for another account. One desktop account per machine is supported."
+done <<<"$rules"
+
+# Never run or replace files through a writable or redirected install tree.
+for dir in /usr/local "$PREFIX" /usr/local/share "$SHARE"; do
+    [ ! -L "$dir" ] || die "$dir must not be a symlink"
+    if [ -e "$dir" ]; then
+        read -r owner mode < <(stat -c '%u %a' "$dir")
+        [[ "$owner" = 0 && $((8#$mode & 0022)) = 0 ]] || die "$dir must be owned and writable only by root"
+    fi
+done
+
+stop_desktop() {
+    if [ -f "$SHARE/desktop.py" ]; then
+        QT_QPA_PLATFORM=offscreen /usr/bin/python3 -I "$SHARE/desktop.py" --stop || true
+    fi
+}
 
 kwin_reload() {
     local q
@@ -59,7 +109,18 @@ kwin_reload() {
 
 if [ "$UNINSTALL" = 1 ]; then
     say "removing sideroute"
-    [ -x "$PREFIX/sideroute" ] && "$PREFIX/sideroute" off >/dev/null 2>&1 || true
+    stop_desktop
+    if [ -x "$PREFIX/sideroute" ] && sudo test -f /etc/sideroute/client.json; then
+        "$PREFIX/sideroute" off || die "could not restore direct connections; close tunneled apps and retry"
+    fi
+    if [ "$PURGE" = 1 ] && [ -x "$H" ] && sudo test -d /etc/sideroute; then
+        sudo "$H" unpair
+        sudo rmdir /etc/sideroute 2>/dev/null || true
+    fi
+    rm -f "$LAUNCHER" "$ICON" "$AUTOSTART/sideroute.desktop"
+    systemctl --user disable sideroute.service 2>/dev/null || true
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/sideroute"/apps.{json,tmp}
+    rmdir "${XDG_CONFIG_HOME:-$HOME/.config}/sideroute" 2>/dev/null || true
     systemctl --user stop sideroute.service sideroute-holder.service 2>/dev/null || true
     rm -f "$UNIT_DIR/sideroute.service" "$UNIT_DIR/sideroute-holder.service" "$UNIT_DIR/app-sideroute.slice" \
           "$DBUS_DIR/$DBUS_NAME.service"
@@ -69,9 +130,9 @@ if [ "$UNINSTALL" = 1 ]; then
         command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kwinrc --group Plugins --key siderouteEnabled --delete
         kwin_reload
     fi
-    if [ "$PURGE" = 1 ] && [ -x "$PREFIX/sideroute-helper" ]; then sudo "$PREFIX/sideroute-helper" unpair || true; fi
-    [ -x "$PREFIX/sideroute-helper" ] && sudo "$PREFIX/sideroute-helper" down >/dev/null 2>&1 || true
-    sudo rm -f "$PREFIX/sideroute" "$PREFIX/sideroute-helper" "$SUDOERS"
+    sudo rm -f "$SHARE"/{desktop.py,sideroute.svg,install.sh}
+    sudo rmdir "$SHARE" 2>/dev/null || true
+    sudo rm -f "$PREFIX/sideroute" "$PREFIX/sideroute-helper" "$SUDOERS" "$LEGACY"
     say "removed"
     [ "$PURGE" = 1 ] || echo "The pairing is kept in /etc/sideroute (remove it with --uninstall --purge)."
     exit 0
@@ -79,23 +140,24 @@ fi
 
 # ---- packages ------------------------------------------------------------------------------------
 missing=()
-for t in wg nft ip ss; do command -v "$t" >/dev/null || missing+=("$t"); done
-command -v notify-send >/dev/null || missing+=(notify-send)
+for t in wg nft ip ss notify-send pkexec curl tar; do command -v "$t" >/dev/null || missing+=("$t"); done
+qt_ready() { /usr/bin/python3 -I -c 'from PyQt6 import QtWidgets, QtDBus, QtSvg' 2>/dev/null; }
+qt_ready || missing+=(PyQt6)
 if [ ${#missing[@]} -gt 0 ]; then
-    say "installing: ${missing[*]}"
-    if command -v pacman >/dev/null; then
-        sudo pacman -S --needed --noconfirm wireguard-tools nftables iproute2 libnotify
-    elif command -v apt-get >/dev/null; then
-        sudo apt-get update -qq && sudo apt-get install -y -qq wireguard-tools nftables iproute2 libnotify-bin
-    elif command -v dnf >/dev/null; then
-        sudo dnf install -y wireguard-tools nftables iproute libnotify
-    elif command -v zypper >/dev/null; then
-        sudo zypper --non-interactive install wireguard-tools nftables iproute2 libnotify-tools
-    else
-        die "please install wireguard-tools, nftables and iproute2 with your package manager, then run this again"
-    fi
+    say "installing dependencies: ${missing[*]}"
+    . /etc/os-release
+    case " ${ID:-} ${ID_LIKE:-} " in
+        *" arch "*) sudo pacman -S --needed --noconfirm wireguard-tools nftables iproute2 libnotify polkit python-pyqt6 qt6-svg qt6-wayland curl tar ;;
+        *" debian "*|*" ubuntu "*)
+            sudo apt-get update -qq
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wireguard-tools nftables iproute2 libnotify-bin pkexec python3-pyqt6 python3-pyqt6.qtsvg qt6-wayland curl ca-certificates tar ;;
+        *" fedora "*) sudo dnf install -y wireguard-tools nftables iproute libnotify polkit python3-pyqt6 qt6-qtsvg qt6-qtwayland tar ;;
+        *" opensuse"*|*" suse "*) sudo zypper --non-interactive install wireguard-tools nftables iproute2 libnotify-tools polkit pkexec python3-PyQt6 qt6-wayland curl tar ;;
+        *) die "unsupported package manager. Install ${missing[*]} and run this command again." ;;
+    esac
 fi
-for t in wg nft ip ss; do command -v "$t" >/dev/null || die "$t is still missing"; done
+for t in wg nft ip ss pkexec curl tar; do command -v "$t" >/dev/null || die "$t is still missing"; done
+qt_ready || die "Python 3 needs PyQt6 with DBus and SVG support"
 
 # ---- binaries and data files ---------------------------------------------------------------------
 case "$(uname -m)" in
@@ -130,21 +192,29 @@ else
     BIN_DIR="$TMP/sideroute-linux-$ARCH"
     DATA="$BIN_DIR/share"
 fi
-for f in "$BIN_DIR/sideroute" "$BIN_DIR/sideroute-helper" "$DATA/systemd/sideroute.service" "$DATA/kwin/metadata.json"; do
+for f in "$BIN_DIR/sideroute" "$BIN_DIR/sideroute-helper" "$DATA/systemd/sideroute.service" "$DATA/kwin/metadata.json" "$DATA/desktop/desktop.py" "$DATA/desktop/sideroute.svg" "$DATA/desktop/sideroute.desktop" "$DATA/install.sh"; do
     [ -e "$f" ] || die "missing $f"
 done
 
-say "installing to $PREFIX (asks for your password)"
+stop_desktop
+say "installing to $PREFIX"
+sudo mkdir -p "$PREFIX" "$SHARE" /etc/sudoers.d
+sudo install -o root -g root -m 644 "$DATA/desktop/desktop.py" "$DATA/desktop/sideroute.svg" "$DATA/install.sh" "$SHARE/"
+install -Dm644 "$DATA/desktop/sideroute.desktop" "$LAUNCHER"
+install -Dm644 "$DATA/desktop/sideroute.svg" "$ICON"
+mkdir -p "$AUTOSTART"
+sed '/^Exec=/s/$/ --login/' "$LAUNCHER" > "$AUTOSTART/sideroute.desktop"
 sudo install -m 755 -o root -g root "$BIN_DIR/sideroute" "$PREFIX/sideroute"
 sudo install -m 755 -o root -g root "$BIN_DIR/sideroute-helper" "$PREFIX/sideroute-helper"
 H="$PREFIX/sideroute-helper"
 cat > "$TMP/sudoers" <<EOF
-# sideroute: lets $USER_NAME run these network helper commands without a password.
+# sideroute: lets UID $USER_ID run these network helper commands without a password.
 # Pairing and unpairing still ask for it.
-$USER_NAME ALL=(root) NOPASSWD: $H up, $H down, $H status, $H kill-sockets *
+#$(id -u) ALL=(root) NOPASSWD: $H up, $H down, $H status, $H kill-sockets *
 EOF
 sudo visudo -cqf "$TMP/sudoers" || die "generated sudoers rule is invalid"
 sudo install -m 440 -o root -g root "$TMP/sudoers" "$SUDOERS"
+if [ "$LEGACY" != "$SUDOERS" ]; then sudo rm -f "$LEGACY"; fi
 
 # ---- user session --------------------------------------------------------------------------------
 mkdir -p "$UNIT_DIR" "$DBUS_DIR"
@@ -152,9 +222,10 @@ install -m 644 "$DATA/systemd/sideroute.service" "$DATA/systemd/sideroute-holder
     "$DATA/systemd/app-sideroute.slice" "$UNIT_DIR/"
 install -m 644 "$DATA/dbus/$DBUS_NAME.service" "$DBUS_DIR/"
 systemctl --user daemon-reload
-systemctl --user try-restart sideroute.service 2>/dev/null || true
+systemctl --user enable sideroute.service
+systemctl --user restart sideroute.service
 
-if command -v kpackagetool6 >/dev/null; then
+if command -v kpackagetool6 >/dev/null && command -v kwriteconfig6 >/dev/null; then
     if kpackagetool6 --type=KWin/Script -s sideroute >/dev/null 2>&1; then
         kpackagetool6 --type=KWin/Script -u "$DATA/kwin" >/dev/null
     else
@@ -169,30 +240,20 @@ fi
 
 # ---- pairing -------------------------------------------------------------------------------------
 if [ "$PAIR" = 1 ]; then
-    st="$(sudo -n "$H" status 2>/dev/null || true)"
+    st="$(sudo -n "$H" status)"
     if grep -q '^paired: yes' <<<"$st"; then
-        say "already paired ($(sed -n 's/^paired: yes (\(.*\))/\1/p' <<<"$st"))"
-        echo "To pair with another server: sideroute pair"
+        say "keeping your existing pairing"
     else
         if [ -z "$CODE" ]; then
-            [ -r /dev/tty ] || die "no terminal to ask for the pairing code; use --code CODE or --warp"
-            echo
-            echo "Paste the pairing code shown by your server (sr1:...),"
-            echo "or just press Enter to use Cloudflare WARP (free, no server needed):"
-            read -r CODE < /dev/tty || true
-            [ -n "$CODE" ] || CODE=warp
+            say "setting up free Cloudflare WARP (https://www.cloudflare.com/application/terms/)"
+            CODE=warp
         fi
-        printf '%s' "$CODE" | sudo "$H" pair || die "pairing failed; run 'sideroute pair' to try again"
+        printf '%s' "$CODE" | sudo "$H" pair || die "Installed, but setup failed. Open Sideroute to retry WARP or pair with your own server."
     fi
 fi
-
-echo
-say "sideroute is installed."
-if [ "$KDE" = 1 ]; then
-    echo "  Open the window menu (right-click the title bar, or Alt+F3) and pick \"Route through sideroute\","
-    echo "  or press Meta+Alt+V for the active window. Do the same again to switch it back."
-else
-    echo "  sideroute toggle <program name or PID>   e.g.  sideroute toggle firefox"
+say "Open Sideroute from your applications menu and choose a running program. Your choices are saved automatically."
+if [ "$KDE" = 1 ]; then echo "KDE Plasma: Meta+Alt+V toggles the active window."; fi
+echo "Run this installer again to upgrade. To remove Sideroute and its pairing, run sideroute uninstall."
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    LC_ALL="$DESKTOP_LOCALE" nohup /usr/bin/python3 -I "$SHARE/desktop.py" </dev/null >/dev/null 2>&1 &
 fi
-echo "  sideroute run <program>      start a program inside the tunnel"
-echo "  sideroute status | off       see what is tunneled / switch everything back"

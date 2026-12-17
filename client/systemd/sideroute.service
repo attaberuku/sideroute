@@ -6,3 +6,6 @@ Type=dbus
 BusName=io.github.attaberuku.Sideroute
 ExecStart=/usr/local/bin/sideroute daemon
 Restart=on-failure
+
+[Install]
+WantedBy=default.target

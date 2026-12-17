@@ -1,0 +1,355 @@
+"""Unprivileged Qt frontend. All process selection and routing policy lives in Rust."""
+import configparser
+import os
+import shlex
+import json
+import sys
+from pathlib import Path
+from PyQt6.QtCore import QLocale, QSize, QProcess, QTimer, Qt, pyqtSlot
+from PyQt6.QtDBus import QDBusConnection, QDBusMessage
+from PyQt6.QtGui import QIcon
+from PyQt6.QtWidgets import (
+    QApplication, QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
+    QPushButton, QStyle, QSystemTrayIcon, QVBoxLayout, QWidget,
+)
+
+CLI = "/usr/local/bin/sideroute"
+BUS = "io.github.attaberuku.Sideroute.Desktop"
+
+
+def t(en, tr):
+    return tr if QLocale.system().language() == QLocale.Language.Turkish else en
+
+
+ROUTE = t("Route a running program", "Çalışan bir programı tünele al")
+EMPTY = t("Choose a program below to keep it in the tunnel.", "Tünelde kalması için aşağıdan bir program seçin.")
+REMOVE = t("Tunnel on · saved programs", "Tünel açık · kayıtlı programlar")
+PAIR = t("Pair with my server", "Sunucumla eşleştir")
+WARP = t("Use Cloudflare WARP", "Cloudflare WARP kullan")
+OFF = t("Route all programs directly", "Tüm programları doğrudan bağla")
+REPORT = t("Troubleshooting report", "Sorun giderme raporu")
+QUIT = t("Quit (programs connect directly)", "Çık (programlar doğrudan bağlanır)")
+
+
+def catalog():
+    """Read visible desktop entries as data only. Never launch an Exec line."""
+    roots = [os.getenv("XDG_DATA_HOME") or str(Path.home() / ".local/share"),
+             *os.getenv("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":"),
+             "/var/lib/snapd/desktop", "/var/lib/flatpak/exports/share",
+             str(Path.home() / ".local/share/flatpak/exports/share")]
+    entries = {}
+    seen = set()
+    for root in dict.fromkeys(roots):
+        for path in Path(root, "applications").glob("*.desktop"):
+            if path.name in seen:
+                continue
+            seen.add(path.name)
+            data = configparser.ConfigParser(interpolation=None, strict=False)
+            try:
+                data.read(path, encoding="utf-8")
+                entry = data["Desktop Entry"]
+                if entry.getboolean("Hidden", False) or entry.getboolean("NoDisplay", False):
+                    continue
+                name = entry.get(t("Name", "Name[tr]"), entry["Name"])
+                icon = entry.get("Icon", "")
+                command = shlex.split(entry.get("Exec", ""))
+                keys = [path.stem, entry.get("X-Flatpak"), entry.get("X-SnapInstanceName"),
+                        entry.get("StartupWMClass"), path.stem.split("_")[0]]
+                if command:
+                    keys.append(Path(command[0]).name)
+                    keys.append(Path(command[0]).resolve().name)
+                for key in filter(None, keys):
+                    entries.setdefault(key.casefold(), (name, icon))
+            except (KeyError, OSError, RuntimeError, ValueError, configparser.Error):
+                continue
+    return entries
+
+
+class Programs(QListWidget):
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if self.currentItem() and not self.currentItem().isHidden() and not event.isAutoRepeat():
+                self.itemClicked.emit(self.currentItem())
+        else:
+            super().keyPressEvent(event)
+
+
+class Desktop(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Sideroute")
+        self.resize(510, 610)
+        icon = QIcon(str(Path(__file__).with_name("sideroute.svg")))
+        self.setWindowIcon(icon)
+        self.tray = QSystemTrayIcon(icon, self)
+        self.menu = QMenu(self)
+        self.tray.setContextMenu(self.menu)
+        self.tray.activated.connect(self.activate_tray)
+        self.busy = False
+        self.state = {}
+        self.setStyleSheet("""
+            QWidget {font-size: 14px}
+            QLabel#title {font-size: 24px; font-weight: bold}
+            QLabel#section {font-weight: bold; padding-top: 8px}
+            QPushButton, QLineEdit {padding: 7px}
+            QListWidget::item {padding: 7px}
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(9)
+        header = QHBoxLayout()
+        logo = QLabel()
+        logo.setPixmap(icon.pixmap(44, 44))
+        header.addWidget(logo)
+        titles = QVBoxLayout()
+        title = QLabel("Sideroute")
+        title.setObjectName("title")
+        titles.addWidget(title)
+        self.status = QLabel(t("Checking connection…", "Bağlantı denetleniyor…"))
+        self.status.setWordWrap(True)
+        titles.addWidget(self.status)
+        header.addLayout(titles, 1)
+        more = QPushButton(t("More", "Diğer"))
+        self.options = QMenu(more)
+        more.setMenu(self.options)
+        header.addWidget(more)
+        layout.addLayout(header)
+        self.active = Programs()
+        self.active.setMaximumHeight(150)
+        self.active_title = QLabel(EMPTY)
+        self.active_title.setObjectName("section")
+        layout.addWidget(self.active_title)
+        layout.addWidget(self.active)
+        label = QLabel(ROUTE)
+        label.setObjectName("section")
+        layout.addWidget(label)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(t("Find a program…", "Program ara…"))
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.filter)
+        layout.addWidget(self.search)
+        self.available = Programs()
+        layout.addWidget(self.available, 1)
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
+        layout.addWidget(self.hint)
+        for view, title in [(self.available, ROUTE), (self.active, REMOVE)]:
+            view.setAccessibleName(title)
+            view.setIconSize(QSize(28, 28))
+            view.itemClicked.connect(self.choose)
+        self.actions = [(WARP, self.warp), (PAIR, self.pair), (REPORT, self.report),
+                        (OFF, self.off), (QUIT, self.quit_direct)]
+        for text, action in self.actions:
+            if text == OFF:
+                self.options.addSeparator()
+            self.options.addAction(text, action)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.poll = QProcess(self)
+        self.poll.finished.connect(self.receive)
+        self.poll.errorOccurred.connect(lambda _: self.status.setText(self.poll.errorString()))
+        self.task = QProcess(self)
+        self.task.finished.connect(self.done)
+        self.task.errorOccurred.connect(self.start_error)
+        self.tray.show()
+        self.timer.start(4000)
+        self.run(["resume"])
+
+    def activate_tray(self, reason):
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.present()
+
+    @pyqtSlot()
+    def present(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        self.refresh()
+
+    @pyqtSlot()
+    def stop(self):
+        QApplication.quit()
+
+    def closeEvent(self, event):
+        self.hide()
+        event.ignore()
+
+    def refresh(self):
+        if not self.busy and self.poll.state() == QProcess.ProcessState.NotRunning:
+            self.poll.start(CLI, ["desktop-state"])
+
+    def receive(self, code, _):
+        data = bytes(self.poll.readAllStandardOutput())
+        if self.busy:
+            return
+        try:
+            self.render(json.loads(data))
+        except (ValueError, KeyError):
+            self.status.setText(t("Cannot read status. Reopen Sideroute.", "Durum okunamadı. Sideroute’u yeniden açın."))
+
+    def render(self, state):
+        provider = "Cloudflare WARP" if state["warp"] else t("My server", "Sunucum")
+        status = {
+            "unknown": t("Helper unavailable. Run the installer again.", "Yardımcıya ulaşılamıyor. Kurulumu tekrarlayın."),
+            "broken": t("Routing interrupted. Check More → Troubleshooting report.", "Yönlendirme kesildi. Diğer → Sorun giderme raporuna bakın."),
+            "unpaired": t("Choose WARP or pair a server under More.", "Diğer menüsünden WARP seçin veya sunucu eşleştirin."),
+            "down": t("Ready", "Hazır") + " · " + provider,
+            "waiting": t("Connecting… Check your network if this continues", "Bağlanıyor… Uzun sürerse ağınızı denetleyin") + " · " + provider,
+            "connected": t("Connected", "Bağlı") + " · " + provider,
+            "stale": t("No answer. Check your network", "Yanıt yok. Ağınızı denetleyin") + " · " + provider,
+        }[state["health"]]
+        self.status.setText(status)
+        self.tray.setToolTip("Sideroute · " + status)
+        if state == self.state or self.menu.isVisible():
+            return
+        self.state = state
+        self.menu.clear()
+        self.menu.addAction(t("Open Sideroute", "Sideroute’u aç"), self.present)
+        self.menu.addAction(status, self.present)
+        self.menu.addSeparator()
+        self.entries = catalog()
+        for active, view in [(True, self.active), (False, self.available)]:
+            apps = state["active" if active else "available"]
+            if active:
+                self.active_title.setText(REMOVE if apps else EMPTY)
+                view.setVisible(bool(apps))
+                self.menu.addAction(self.active_title.text()).setEnabled(False)
+                menu = self.menu
+            else:
+                menu = self.menu.addMenu(ROUTE)
+                menu.addAction(t("Search…", "Ara…"), self.present)
+            previous = view.currentRow()
+            view.clear()
+            rows = []
+            for key, (binary, pid) in apps.items():
+                alias = key.partition(":")[2].split("/")[0]
+                entry = self.entries.get(alias.casefold()) or self.entries.get(binary.casefold()) or self.entries.get(binary.casefold().removesuffix("-bin"))
+                if not entry and not active and not key.startswith("image:"):
+                    continue
+                name, icon = entry or (binary, "")
+                rows.append((name, icon, key, pid))
+            for name, icon, key, pid in sorted(rows):
+                if sum(r[0] == name for r in rows) > 1:
+                    name += " · " + (str(pid) if pid else key)
+                if not pid:
+                    name += t(" · next launch", " · sonraki açılışta")
+                picture = QIcon(icon) if icon.startswith("/") else QIcon.fromTheme(icon)
+                if picture.isNull():
+                    picture = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
+                item = QListWidgetItem(picture, name, view)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if active else Qt.CheckState.Unchecked)
+                args = ["forget", key] if active else ["select", key]
+                item.setData(Qt.ItemDataRole.UserRole, args)
+                action = menu.addAction(picture, name.replace("&", "&&"))
+                action.setCheckable(True)
+                action.setChecked(active)
+                action.triggered.connect(lambda checked=False, a=args: self.run(a))
+            if previous >= 0:
+                view.setCurrentRow(min(previous, view.count() - 1))
+        self.filter()
+        self.menu.addSeparator()
+        for text, action in self.actions:
+            self.menu.addAction(text, action)
+
+    def filter(self):
+        visible = False
+        for i in range(self.available.count()):
+            item = self.available.item(i)
+            item.setHidden(self.search.text().casefold() not in item.text().casefold())
+            visible |= not item.isHidden()
+        self.hint.setText(t("No matches. Try another name.", "Sonuç yok. Başka bir ad deneyin.")
+                          if self.search.text() else t("Open a program to see it here.", "Burada görmek için bir program açın."))
+        self.hint.setVisible(not visible)
+
+    def choose(self, item):
+        self.run(item.data(Qt.ItemDataRole.UserRole))
+
+    def off(self):
+        self.run(["off"])
+
+    def quit_direct(self):
+        self.run(["pause"], after=self.stop)
+
+    def report(self):
+        self.run(["report"], after=self.show_report)
+
+    def show_report(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(REPORT)
+        dialog.resize(550, 400)
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setPlainText(bytes(self.task.readAllStandardOutput()).decode(errors="replace"))
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(view)
+        copy = QPushButton(t("Copy report", "Raporu kopyala"))
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(view.toPlainText()))
+        layout.addWidget(copy)
+        dialog.exec()
+
+    def pair(self):
+        code, ok = QInputDialog.getText(self, PAIR, t("Paste pairing code", "Eşleştirme kodunu yapıştır"),
+                                        QLineEdit.EchoMode.Password)
+        if ok and code.strip():
+            self.run(["/usr/local/bin/sideroute-helper", "pair"], code.strip())
+
+    def warp(self):
+        self.run(["/usr/local/bin/sideroute-helper", "pair"], "warp")
+
+    def run(self, args, secret=None, after=None):
+        if self.busy:
+            return
+        self.busy = True
+        self.after = after
+        self.setEnabled(False)
+        self.menu.setEnabled(False)
+        self.status.setText(t("Working…", "İşlem sürüyor…"))
+        self.task.start("/usr/bin/pkexec" if secret else CLI, args)
+        if secret:
+            self.task.write(secret.encode())
+        self.task.closeWriteChannel()
+
+    def start_error(self, err):
+        if err == QProcess.ProcessError.FailedToStart:
+            self.done(1, None)
+
+    def done(self, code, _):
+        self.busy = False
+        self.setEnabled(True)
+        self.menu.setEnabled(True)
+        err = bytes(self.task.readAllStandardError()).decode(errors="replace").strip()
+        self.refresh()
+        if code or err:
+            box = QMessageBox(self)
+            box.setWindowTitle(t("Sideroute warning", "Sideroute uyarısı"))
+            box.setTextFormat(Qt.TextFormat.PlainText)
+            box.setText(t("Action failed. Check your connection and setup under More.",
+                          "İşlem başarısız. Bağlantınızı ve Diğer menüsündeki ayarları denetleyin."))
+            box.setDetailedText(err)
+            box.exec()
+        elif self.after:
+            self.after()
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setApplicationName("Sideroute")
+    app.setDesktopFileName("sideroute")
+    app.setQuitOnLastWindowClosed(False)
+    bus = QDBusConnection.sessionBus()
+    stopping = "--stop" in sys.argv
+    if stopping or (bus.isConnected() and not bus.registerService(BUS)):
+        if stopping or "--login" not in sys.argv:
+            bus.call(QDBusMessage.createMethodCall(BUS, "/", "", "stop" if stopping else "present"))
+        return
+    window = Desktop()
+    bus.registerObject("/", window, QDBusConnection.RegisterOption.ExportAllSlots)
+    if "--login" not in sys.argv:
+        window.present()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

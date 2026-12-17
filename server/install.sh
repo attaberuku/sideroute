@@ -32,6 +32,7 @@ INIT_ARGS=() BINARY="" FROM_SOURCE=0 PAIR=1 UNINSTALL=0 PURGE=0 ENDPOINT=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --endpoint)    ENDPOINT="${2:?}"; shift ;;
+        --interface)   INIT_ARGS+=(--interface "${2:?}"); shift ;;
         --port)        INIT_ARGS+=(--port "${2:?}"); shift ;;
         --pair-port)   INIT_ARGS+=(--pair-port "${2:?}"); shift ;;
         --subnet)      INIT_ARGS+=(--subnet "${2:?}"); shift ;;
@@ -47,7 +48,8 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(id -u)" = 0 ] || die "run as root (curl ... | sudo bash)"
-command -v systemctl >/dev/null || die "systemd is required"
+[ -d /run/systemd/system ] || die "a booted systemd system is required"
+[ ! -f /etc/sideroute/client.json ] || die "run the server on a separate machine from the client"
 
 if [ "$UNINSTALL" = 1 ]; then
     say "removing sideroute server"
@@ -56,7 +58,9 @@ if [ "$UNINSTALL" = 1 ]; then
     systemctl daemon-reload
     rm -f "$BIN"
     if [ "$PURGE" = 1 ]; then
-        rm -rf /etc/sideroute /var/lib/sideroute
+        rm -f /etc/sideroute/{server.json,server.key,tls.crt.der,tls.key.der}
+        rmdir /etc/sideroute 2>/dev/null || true
+        rm -rf /var/lib/sideroute
         say "removed, including keys and paired devices"
     else
         say "removed (keys and devices kept in /etc/sideroute and /var/lib/sideroute; --purge deletes them)"
@@ -104,9 +108,7 @@ build_from_source() {
         dir="$TMP/src"; git clone -q --depth 1 "https://github.com/$REPO.git" "$dir"
     fi
     if ! command -v cargo >/dev/null && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
-        say "installing the Rust toolchain (rustup, minimal profile)"
-        apt-get install -y -qq build-essential >/dev/null
-        curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
+        die "install Rust first to use --from-source"
     fi
     say "building sideroute-server (this can take a few minutes on a small VPS)"
     (cd "$dir" && PATH="$HOME/.cargo/bin:$PATH" cargo build --release --locked -p sideroute-server)
@@ -125,8 +127,7 @@ else
         (cd "$TMP" && grep " $asset\$" SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch for $asset"
         chmod +x "$TMP/$asset"; BINARY="$TMP/$asset"
     else
-        warn "no release download available; building from source instead"
-        build_from_source
+        die "release download failed; no software installed from unverified sources"
     fi
 fi
 "$BINARY" version >/dev/null || die "$BINARY does not run on this system"
@@ -142,6 +143,10 @@ if [ -z "$ENDPOINT" ] && [ ! -f /etc/sideroute/server.json ]; then
     [ -n "$ENDPOINT" ] && say "public address: $ENDPOINT" || warn "could not detect the public address; using the local one"
 fi
 [ -n "$ENDPOINT" ] && INIT_ARGS+=(--endpoint "$ENDPOINT")
+# Stop with the old configuration so a port change removes the old firewall rules.
+if systemctl is-active -q sideroute-wg.service; then
+    systemctl stop sideroute-wg.service
+fi
 "$BIN" init "${INIT_ARGS[@]}"
 
 echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/99-sideroute.conf

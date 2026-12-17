@@ -104,16 +104,22 @@ fn rules(c: &Config) -> Result<Vec<(&'static str, &'static str, Vec<String>)>, S
     let i = c.interface.clone();
     let mss = (c.mtu - 40).to_string();
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    Ok(vec![
+    // One rule per destination. iptables expands comma lists into multiple
+    // rules, so counting that insertion as one puts ACCEPT before later denies.
+    let mut rules = vec![("filter", "INPUT", s(&["-i", &i, "-j", "REJECT"]))];
+    for subnet in PRIVATE.split(',').chain([net.as_str()]) {
+        rules.push(("filter", "FORWARD", s(&["-i", &i, "-d", subnet, "-j", "REJECT"])));
+    }
+    rules.extend([
         ("filter", "INPUT", s(&["-p", "udp", "--dport", &c.listen_port.to_string(), "-j", "ACCEPT"])),
         ("filter", "INPUT", s(&["-p", "tcp", "--dport", &c.pair_port.to_string(), "-j", "ACCEPT"])),
-        ("filter", "FORWARD", s(&["-i", &i, "-d", PRIVATE, "-j", "REJECT"])),
         ("filter", "FORWARD", s(&["-i", &i, "-j", "ACCEPT"])),
         ("filter", "FORWARD", s(&["-o", &i, "-m", "conntrack", "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"])),
         ("nat", "POSTROUTING", s(&["-s", &net, "!", "-o", &i, "-j", "MASQUERADE"])),
         ("mangle", "FORWARD", s(&["-i", &i, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--set-mss", &mss])),
         ("mangle", "FORWARD", s(&["-o", &i, "-p", "tcp", "--tcp-flags", "SYN,RST", "SYN", "-j", "TCPMSS", "--set-mss", &mss])),
-    ])
+    ]);
+    Ok(rules)
 }
 
 fn iptables(table: &str, op: &str, chain: &str, pos: Option<usize>, rule: &[String]) -> Result<String, String> {
@@ -150,6 +156,9 @@ fn add_rules(c: &Config) -> Result<(), String> {
 pub fn up(paths: &Paths, c: &Config) -> Result<(), String> {
     c.validate()?;
     let i = c.interface.as_str();
+    if link_exists(i) && run("wg", &["show", i, "public-key"])? != c.public_key {
+        return Err(format!("interface {i} already belongs to another VPN"));
+    }
     if !link_exists(i) {
         run("ip", &["link", "add", i, "type", "wireguard"]).map_err(|e| {
             format!("{e}\nthe kernel has no WireGuard support (OpenVZ/LXC containers usually do not); use a KVM VPS")
@@ -159,6 +168,8 @@ pub fn up(paths: &Paths, c: &Config) -> Result<(), String> {
     run("wg", &["set", i, "listen-port", &c.listen_port.to_string(), "private-key", &key.to_string_lossy()])?;
     let (_, len) = c.prefix()?;
     run("ip", &["address", "replace", &format!("{}/{len}", c.server_ip()?), "dev", i])?;
+    run("ip", &["link", "set", i, "down"])?;
+    add_rules(c)?;
     run("ip", &["link", "set", i, "mtu", &c.mtu.to_string(), "up"])?;
 
     // peers: exactly the paired devices
@@ -172,16 +183,18 @@ pub fn up(paths: &Paths, c: &Config) -> Result<(), String> {
     }
 
     std::fs::write("/proc/sys/net/ipv4/ip_forward", "1").map_err(|e| format!("enable IP forwarding: {e}"))?;
-    add_rules(c)?;
     println!("{i} up: {} peer(s), listening on UDP {}", st.peers.len(), c.listen_port);
     Ok(())
 }
 
 pub fn down(c: &Config) -> Result<(), String> {
-    remove_rules(c)?;
     if link_exists(&c.interface) {
+        if run("wg", &["show", &c.interface, "public-key"])? != c.public_key {
+            return Err("refusing to delete an unrelated interface".into());
+        }
         run("ip", &["link", "del", &c.interface])?;
     }
+    remove_rules(c)?;
     println!("{} down", c.interface);
     Ok(())
 }

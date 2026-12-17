@@ -154,11 +154,18 @@ fn pair(ctx: &Ctx, body: &[u8], from: Option<SocketAddr>) -> (String, Vec<u8>) {
         }
         Err(e) => {
             eprintln!("pairing failed: {e}");
-            return error("500 Internal Server Error", &e);
+            return error("500 Internal Server Error", "could not save pairing");
         }
     };
-    if let Err(e) = net::add_peer(&c, &peer.public_key, &peer.ip) {
-        eprintln!("could not add peer to the interface (it is added on next start): {e}");
+    // Recheck under the state lock so a concurrent revoke cannot be undone.
+    if let Err(e) = state::with_state(&ctx.paths, |st| {
+        if !st.peers.iter().any(|p| p.public_key == peer.public_key && p.ip == peer.ip) {
+            return Err("peer revoked".into());
+        }
+        net::add_peer(&c, &peer.public_key, &peer.ip)
+    }) {
+        eprintln!("could not add peer: {e}");
+        return error("500 Internal Server Error", "could not activate peer");
     }
     eprintln!(
         "paired {} ({}, {}) from {}",
