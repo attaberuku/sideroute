@@ -146,12 +146,18 @@ stop_desktop() {
     fi
 }
 
+kwin_script() {
+    busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting "$@" 2>/dev/null
+}
+
 kwin_reload() {
-    local q
-    for q in qdbus6 qdbus; do
-        command -v "$q" >/dev/null && { "$q" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true; return; }
-    done
-    dbus-send --session --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+    busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || return 0
+    # KWin can cache the package list until the next login. Activate the
+    # installed script explicitly if reconfiguration missed it.
+    if [ "$UNINSTALL" = 0 ] && [ "$(kwin_script isScriptLoaded s sideroute)" = "b false" ]; then
+        kwin_script loadScript ss "$DATA_HOME/kwin/scripts/sideroute/contents/code/main.js" sideroute >/dev/null || return 0
+        kwin_script start >/dev/null || true
+    fi
 }
 
 if [ "$UNINSTALL" = 1 ]; then
@@ -176,6 +182,10 @@ if [ "$UNINSTALL" = 1 ]; then
         kpackagetool6 --type=KWin/Script -r sideroute >/dev/null 2>&1 || true
         command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kwinrc --group Plugins --key siderouteEnabled --delete
         kwin_reload
+        kwin_script unloadScript s sideroute >/dev/null || true
+        # Removing a package does not release its persistent global shortcut.
+        busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss kwin SiderouteToggle >/dev/null 2>&1 || true
+        command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kglobalshortcutsrc --group kwin --key SiderouteToggle --delete
     fi
     sudo rm -f "$SHARE"/{desktop.py,sideroute.svg,install.sh}
     sudo rmdir "$SHARE" 2>/dev/null || true
