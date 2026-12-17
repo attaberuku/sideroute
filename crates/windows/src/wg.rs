@@ -21,7 +21,7 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 };
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
 use windows_sys::Win32::Networking::WinSock::{AF_INET, IN_ADDR, IN_ADDR_0, IpDadStatePreferred, MIB_IPPROTO_NETMGMT, SOCKADDR_IN, SOCKADDR_INET};
-use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR};
 
 pub const ADAPTER_NAME: &str = "Sideroute";
 /// Interface metric of the tunnel adapter: far above any real network, so the system never picks
@@ -122,12 +122,19 @@ fn last_error(what: &str) -> String {
 }
 
 impl Api {
-    fn load() -> Result<Api, String> {
-        let mut buf = [0u16; 1024];
-        let n = unsafe { GetModuleFileNameW(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
-        let exe = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n]));
-        let dll = exe.with_file_name("wireguard.dll");
-        let module: HMODULE = unsafe { LoadLibraryW(wide(&dll.to_string_lossy()).as_ptr()) };
+    fn load() -> Result<&'static Api, String> {
+        static API: std::sync::OnceLock<Api> = std::sync::OnceLock::new();
+        if let Some(api) = API.get() { return Ok(api); }
+        let api = Self::load_library()?;
+        Ok(API.get_or_init(|| api))
+    }
+
+    fn load_library() -> Result<Api, String> {
+        let dll = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("wireguard.dll");
+        let path: Vec<_> = dll.as_os_str().encode_wide().chain(Some(0)).collect();
+        let module: HMODULE = unsafe {
+            LoadLibraryExW(path.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR)
+        };
         if module.is_null() {
             return Err(format!("cannot load {} (run the installer again)", dll.display()));
         }
@@ -172,8 +179,26 @@ fn resolve_v4(endpoint: &str) -> Result<(Ipv4Addr, u16), String> {
         .ok_or_else(|| format!("{endpoint} has no IPv4 address"))
 }
 
+// Pass a single aligned C object. Creating &[u8] over Rust struct padding reads
+// uninitialized bytes, and Vec<u8> does not promise the driver's alignment.
+#[repr(C)]
+struct Config {
+    iface: WgInterface,
+    peer: WgPeer,
+    allowed: WgAllowedIp,
+}
+
+const _: () = {
+    use std::mem::offset_of;
+    assert!(size_of::<Config>() == 240);
+    assert!(offset_of!(WgInterface, peers_count) == 72);
+    assert!(offset_of!(WgPeer, endpoint) == 76);
+    assert!(offset_of!(WgPeer, last_handshake) == 120);
+    assert!(offset_of!(WgAllowedIp, flags) == 20);
+};
+
 /// Builds the configuration blob: interface, one peer, one allowed IP (0.0.0.0/0).
-fn config_blob(private: &[u8; 32], c: &PairResponse) -> Result<Vec<u8>, String> {
+fn config_blob(private: &[u8; 32], c: &PairResponse) -> Result<Config, String> {
     let (ip, port) = resolve_v4(&c.endpoint)?;
     let iface = WgInterface { flags: IF_HAS_PRIVATE_KEY | IF_REPLACE_PEERS, listen_port: 0, private_key: *private, public_key: [0; 32], peers_count: 1 };
     let peer = WgPeer {
@@ -189,18 +214,11 @@ fn config_blob(private: &[u8; 32], c: &PairResponse) -> Result<Vec<u8>, String> 
         allowed_ips_count: 1,
     };
     let allowed = WgAllowedIp { address: [0; 4], address_family: AF_INET, cidr: 0, flags: 0 };
-    let mut blob = Vec::with_capacity(size_of::<WgInterface>() + size_of::<WgPeer>() + size_of::<WgAllowedIp>());
-    // SAFETY: plain-old-data structs laid out as in wireguard.h
-    unsafe {
-        blob.extend_from_slice(std::slice::from_raw_parts(&iface as *const _ as *const u8, size_of::<WgInterface>()));
-        blob.extend_from_slice(std::slice::from_raw_parts(&peer as *const _ as *const u8, size_of::<WgPeer>()));
-        blob.extend_from_slice(std::slice::from_raw_parts(&allowed as *const _ as *const u8, size_of::<WgAllowedIp>()));
-    }
-    Ok(blob)
+    Ok(Config { iface, peer, allowed })
 }
 
 pub struct Tunnel {
-    api: Api,
+    api: &'static Api,
     adapter: Handle,
     pub index: u32,
     pub address: Ipv4Addr,
@@ -221,6 +239,12 @@ pub struct Stats {
 impl Tunnel {
     /// Creates (or reuses) the adapter and brings it up with configuration `c`.
     pub fn up(c: &PairResponse, private_b64: &str) -> Result<Tunnel, String> {
+        let address: Ipv4Addr = c
+            .client_address
+            .split('/')
+            .next()
+            .and_then(|a| a.parse().ok())
+            .ok_or("invalid tunnel address")?;
         let api = Api::load()?;
         let name = wide(ADAPTER_NAME);
         let mut adapter = unsafe { (api.open)(name.as_ptr()) };
@@ -230,20 +254,15 @@ impl Tunnel {
         if adapter.is_null() {
             return Err(last_error("creating the WireGuard adapter"));
         }
-        let address: Ipv4Addr = c
-            .client_address
-            .split('/')
-            .next()
-            .and_then(|a| a.parse().ok())
-            .ok_or("invalid tunnel address")?;
         let mut t = Tunnel { api, adapter, index: 0, address, luid: unsafe { zeroed() }, owned: true };
         t.configure(c, private_b64)?;
 
         let mut luid: NET_LUID_LH = unsafe { zeroed() };
         unsafe { (t.api.luid)(t.adapter, &mut luid) };
         t.luid = luid;
-        if unsafe { ConvertInterfaceLuidToIndex(&luid, &mut t.index) } != NO_ERROR {
-            return Err(last_error("looking up the adapter index"));
+        let r = unsafe { ConvertInterfaceLuidToIndex(&luid, &mut t.index) };
+        if r != NO_ERROR {
+            return Err(format!("looking up the adapter index failed (error {r})"));
         }
 
         // address
@@ -298,18 +317,19 @@ impl Tunnel {
 
     /// Opens the adapter the tray created, to read its state (for the troubleshooting report).
     pub fn open_existing(c: &PairResponse) -> Result<Tunnel, String> {
+        let address = c.client_address.split('/').next().and_then(|a| a.parse().ok()).ok_or("invalid tunnel address")?;
         let api = Api::load()?;
         let adapter = unsafe { (api.open)(wide(ADAPTER_NAME).as_ptr()) };
         if adapter.is_null() {
             return Err("the tunnel adapter does not exist (is Sideroute running?)".into());
         }
-        let address = c.client_address.split('/').next().and_then(|a| a.parse().ok()).ok_or("invalid tunnel address")?;
         let mut t = Tunnel { api, adapter, index: 0, address, luid: unsafe { zeroed() }, owned: false };
         let mut luid: NET_LUID_LH = unsafe { zeroed() };
         unsafe { (t.api.luid)(t.adapter, &mut luid) };
         t.luid = luid;
-        if unsafe { ConvertInterfaceLuidToIndex(&luid, &mut t.index) } != NO_ERROR {
-            return Err(last_error("looking up the adapter index"));
+        let r = unsafe { ConvertInterfaceLuidToIndex(&luid, &mut t.index) };
+        if r != NO_ERROR {
+            return Err(format!("looking up the adapter index failed (error {r})"));
         }
         Ok(t)
     }
@@ -317,7 +337,7 @@ impl Tunnel {
     /// (Re)applies keys and the server endpoint.
     pub fn configure(&mut self, c: &PairResponse, private_b64: &str) -> Result<(), String> {
         let blob = config_blob(&decode_key(private_b64)?, c)?;
-        if unsafe { (self.api.set_config)(self.adapter, blob.as_ptr(), blob.len() as u32) } == 0 {
+        if unsafe { (self.api.set_config)(self.adapter, std::ptr::from_ref(&blob).cast(), size_of::<Config>() as u32) } == 0 {
             return Err(last_error("configuring WireGuard"));
         }
         Ok(())

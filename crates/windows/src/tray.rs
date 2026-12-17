@@ -4,9 +4,9 @@
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Instant, Duration, SystemTime};
 
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
@@ -66,6 +66,8 @@ struct Shared {
     taskbar_created: u32,
 }
 
+static RECONNECT: AtomicBool = AtomicBool::new(true);
+static QUITTING: AtomicBool = AtomicBool::new(false);
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 
 fn shared() -> &'static Arc<Shared> {
@@ -205,7 +207,7 @@ fn connect() {
     let result = state::private_key().and_then(|key| {
         let mut t = Tunnel::up(&cfg, &key)?;
         log::log(&format!("tunnel: adapter up (index {})", t.index));
-        let wait = |t: &Tunnel| (0..30).any(|_| {
+        let wait = |t: &Tunnel| (0..30).take_while(|_| !QUITTING.load(Ordering::Acquire)).any(|_| {
             std::thread::sleep(Duration::from_millis(200));
             t.stats().last_handshake.is_some()
         });
@@ -214,13 +216,19 @@ fn connect() {
         if !ok {
             if let Some(w) = state::load_warp() {
                 let host = cfg.endpoint.rsplit_once(':').map(|(h, _)| h.to_string()).unwrap_or_default();
-                for p in w.ports.iter().skip(1) {
+                let current = cfg.endpoint.clone();
+                for p in w.ports.iter().filter(|p| format!("{host}:{p}") != current).take(5) {
+                    if QUITTING.load(Ordering::Acquire) { break; }
                     log::log(&format!("tunnel: no handshake, trying port {p}"));
                     cfg.endpoint = format!("{host}:{p}");
                     t.configure(&cfg, &key)?;
                     if wait(&t) {
                         ok = true;
-                        let _ = state::save_config(&cfg);
+                        if let Ok(_lock) = state::lock() {
+                            if state::load_config().is_ok_and(|c| c.endpoint == current && c.server_public_key == cfg.server_public_key) {
+                                let _ = state::save_config(&cfg);
+                            }
+                        }
                         break;
                     }
                 }
@@ -251,29 +259,55 @@ fn connect() {
             notify(t("Sideroute: tunnel error", "Sideroute: tünel hatası"), &e, true);
         }
     }
-    if let Err(e) = app::restore() {
-        log::log(&format!("redirect: {e}"));
-        notify("Sideroute", &e, true);
-    }
     refresh();
 }
 
-/// Watches the handshake so the icon shows when the far end stops answering.
+/// Ask Windows which local address would send an Internet packet. UDP connect
+/// selects a route without sending traffic or depending on a DNS resolver.
+fn network() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    socket.local_addr().ok().map(|a| a.ip())
+}
+
+/// The only worker allowed to replace the adapter. Restore filtering before
+/// waiting for a handshake. Reconnects never tear down a healthy redirector.
 fn monitor() {
-    loop {
-        std::thread::sleep(Duration::from_secs(20));
+    let mut previous = network();
+    let mut retry = Instant::now();
+    let mut routing_error = String::new();
+    let mut initial = true;
+    while !QUITTING.load(Ordering::Acquire) {
+        let result = if initial { app::restore() } else { app::reconcile() };
+        initial = false;
+        if let Err(e) = result {
+            if routing_error != e {
+                log::log(&format!("redirect: {e}"));
+                notify(t("Cannot route programs", "Programlar yönlendirilemiyor"), &e, true);
+                routing_error = e;
+            }
+        } else {
+            routing_error.clear();
+        }
+        let current = network();
+        let changed = current.is_some() && previous != current;
+        previous = current;
         let s = shared();
-        let age = s.tunnel.lock().unwrap_or_else(|p| p.into_inner()).as_ref().map(handshake_age);
-        let current = s.health.lock().unwrap_or_else(|p| p.into_inner()).0;
-        match (age, current) {
-            // WireGuard renews the handshake every two minutes while traffic flows
-            (Some(Some(a)), Health::Connected) if a > 200 => {
-                log::log(&format!("tunnel: last handshake {a}s ago"));
+        let age = s.tunnel.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(handshake_age);
+        let stale = age.is_none_or(|a| a > 200);
+        if RECONNECT.swap(false, Ordering::AcqRel) || changed ||
+            (stale && Instant::now() >= retry && state::load_config().is_ok()) {
+            connect();
+            retry = Instant::now() + Duration::from_secs(30);
+        } else if stale {
+            if s.health.lock().unwrap_or_else(|p| p.into_inner()).0 == Health::Connected {
                 set_health(Health::NoAnswer, "");
             }
-            (Some(Some(a)), Health::NoAnswer) if a <= 200 => set_health(Health::Connected, ""),
-            _ => {}
+        } else {
+            set_health(Health::Connected, "");
         }
+        if !routing_error.is_empty() { set_health(Health::Error, &routing_error); }
+        std::thread::sleep(Duration::from_secs(3));
     }
 }
 
@@ -333,7 +367,7 @@ fn pair(code: String) {
         Ok(msg) => {
             log::log(&msg);
             notify("Sideroute", &msg, false);
-            connect();
+            RECONNECT.store(true, Ordering::Release);
         }
         Err(e) => {
             log::log(&format!("pairing failed: {e}"));
@@ -421,7 +455,10 @@ fn command(hwnd: HWND, id: usize) {
         }),
         ID_REPORT => spawn(open_report),
         ID_QUIT => {
-            let _ = app::off_keep_list();
+            QUITTING.store(true, Ordering::Release);
+            if let Err(e) = app::off_keep_list() {
+                notify("Sideroute", &e, true);
+            }
             unsafe { DestroyWindow(hwnd) };
         }
         i if (ID_REMOVE..ID_ADD).contains(&i) => {
@@ -455,8 +492,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             0
         }
+        windows_sys::Win32::UI::WindowsAndMessaging::WM_POWERBROADCAST if wp == 18 || wp == 7 => {
+            RECONNECT.store(true, Ordering::Release);
+            1
+        }
         WM_RELOAD => {
-            spawn(connect);
+            RECONNECT.store(true, Ordering::Release);
             0
         }
         WM_REFRESH => {
@@ -487,8 +528,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 pub fn run() -> Result<(), String> {
-    let mutex_name = wide("Local\\SiderouteTray");
-    unsafe { CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr()) };
+    let mutex_name = wide("Global\\SiderouteTray");
+    // Deliberately hold this handle until process exit, across all sessions.
+    let instance = unsafe { CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr()) };
+    if instance.is_null() { return Err(std::io::Error::last_os_error().to_string()); }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return Ok(()); // already running
     }
@@ -526,7 +569,6 @@ pub fn run() -> Result<(), String> {
         notify("Sideroute", t("Ctrl+Alt+V is taken by another program; use the tray menu instead.",
                                "Ctrl+Alt+V başka bir program tarafından kullanılıyor; simgenin menüsünü kullan."), false);
     }
-    spawn(connect);
     spawn(monitor);
     spawn(|| {
         let dpi = procs::dpi_tools();
@@ -549,6 +591,7 @@ pub fn run() -> Result<(), String> {
             DispatchMessageW(&msg);
         }
     }
+    QUITTING.store(true, Ordering::Release);
     log::log("Sideroute quitting");
     *shared().egress.write().unwrap_or_else(|p| p.into_inner()) = None;
     *shared().tunnel.lock().unwrap_or_else(|p| p.into_inner()) = None;

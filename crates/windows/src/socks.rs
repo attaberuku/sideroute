@@ -149,9 +149,13 @@ fn handle(mut s: TcpStream, egress: &Egress) -> io::Result<()> {
     }
     let mut methods = vec![0u8; head[1] as usize];
     s.read_exact(&mut methods)?;
+    if !methods.contains(&0) {
+        return s.write_all(&[5, 255]);
+    }
     s.write_all(&[5, 0])?; // no authentication (localhost only)
     let mut req = [0u8; 4];
     s.read_exact(&mut req)?;
+    if req[0] != 5 || req[2] != 0 { return Ok(()); }
     let target = read_addr(&mut s, req[3])?;
     let none = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0);
     match req[1] {
@@ -226,11 +230,16 @@ fn udp_associate(mut ctrl: TcpStream, egress: &Egress) -> io::Result<()> {
         failed(format!("udp: cannot use the tunnel: {e}"));
         return reply(&mut ctrl, 1, none);
     }
+    // QUIC sends bursts. A small Winsock default queue drops replies while the
+    // receiving thread is descheduled, particularly during resume.
+    let _ = out.set_recv_buffer_size(1024 * 1024);
+    let _ = socket2::SockRef::from(&local).set_recv_buffer_size(1024 * 1024);
     let out: UdpSocket = out.into();
     let bound = match local.local_addr()? {
         SocketAddr::V4(v) => v,
         SocketAddr::V6(_) => none,
     };
+    ctrl.set_read_timeout(None)?;
     reply(&mut ctrl, 0, bound)?;
     UDP_ASSOCIATIONS.fetch_add(1, Ordering::Relaxed);
     let start = Instant::now();
@@ -245,13 +254,17 @@ fn udp_associate(mut ctrl: TcpStream, egress: &Egress) -> io::Result<()> {
     let back = thread::spawn(move || {
         let mut buf = vec![0u8; 65536];
         while !d2.load(Ordering::Relaxed) {
-            let Ok((n, SocketAddr::V4(from))) = o2.recv_from(&mut buf) else { continue };
+            let (n, from) = match o2.recv_from(&mut buf) {
+                Ok((n, SocketAddr::V4(from))) => (n, from),
+                Err(e) if transient(&e) => continue,
+                _ => { d2.store(true, Ordering::Relaxed); break; }
+            };
             let Some(to) = *c2.read().unwrap_or_else(|p| p.into_inner()) else { continue };
             let mut pkt = vec![0, 0, 0, 1];
             pkt.extend_from_slice(&from.ip().octets());
             pkt.extend_from_slice(&from.port().to_be_bytes());
             pkt.extend_from_slice(&buf[..n]);
-            let _ = l2.send_to(&pkt, to);
+            if l2.send_to(&pkt, to).is_err() { continue; }
             UDP_IN.fetch_add(1, Ordering::Relaxed);
             got2.fetch_add(1, Ordering::Relaxed);
         }
@@ -261,15 +274,26 @@ fn udp_associate(mut ctrl: TcpStream, egress: &Egress) -> io::Result<()> {
     let fwd = thread::spawn(move || {
         let mut buf = vec![0u8; 65536];
         while !d3.load(Ordering::Relaxed) {
-            let Ok((n, from)) = local.recv_from(&mut buf) else { continue };
-            if !from.ip().is_loopback() || n < 4 || buf[2] != 0 {
+            let (n, from) = match local.recv_from(&mut buf) {
+                Ok(packet) => packet,
+                Err(e) if transient(&e) => continue,
+                Err(_) => { d3.store(true, Ordering::Relaxed); break; }
+            };
+            if !from.ip().is_loopback() || n < 4 || buf[..3] != [0, 0, 0] {
                 continue; // fragments are not supported
             }
-            *c3.write().unwrap_or_else(|p| p.into_inner()) = Some(from);
+
             let mut r = io::Cursor::new(&buf[4..n]);
             if let Ok(Some(target)) = read_addr(&mut r, buf[3]) {
                 let at = 4 + r.position() as usize;
-                let _ = out.send_to(&buf[at..n], target);
+                // A second local process must not retarget replies for this association.
+                if *c3.write().unwrap_or_else(|p| p.into_inner()).get_or_insert(from) != from {
+                    continue;
+                }
+                if let Err(e) = out.send_to(&buf[at..n], target) {
+                    failed(format!("udp {target}: {e}"));
+                    continue;
+                }
                 UDP_OUT.fetch_add(1, Ordering::Relaxed);
                 sent3.fetch_add(1, Ordering::Relaxed);
             }
@@ -277,8 +301,16 @@ fn udp_associate(mut ctrl: TcpStream, egress: &Egress) -> io::Result<()> {
     });
     // the association lives as long as the control connection
     let mut sink = [0u8; 64];
-    ctrl.set_read_timeout(None)?;
-    while matches!(ctrl.read(&mut sink), Ok(n) if n > 0) {}
+    if ctrl.set_read_timeout(Some(Duration::from_secs(1))).is_ok() {
+        while !done.load(Ordering::Relaxed) {
+            match ctrl.read(&mut sink) {
+                Ok(0) => break,
+                Ok(_) => continue,
+                Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => continue,
+                Err(_) => break,
+            }
+        }
+    }
     done.store(true, Ordering::Relaxed);
     let _ = back.join();
     let _ = fwd.join();
@@ -289,4 +321,21 @@ fn udp_associate(mut ctrl: TcpStream, egress: &Egress) -> io::Result<()> {
         start.elapsed().as_secs()
     ));
     Ok(())
+}
+
+// Winsock also reports an ICMP port unreachable as WSAECONNRESET on UDP.
+// It concerns a single destination, not the entire SOCKS association.
+fn transient(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock |
+        io::ErrorKind::Interrupted | io::ErrorKind::ConnectionReset)
+}
+
+#[test]
+fn socks_addresses() {
+    let mut data = &[192, 0, 2, 1, 1, 187, 42][..];
+    assert_eq!(read_addr(&mut data, 1).unwrap().unwrap().port(), 443);
+    assert_eq!(data, [42]);
+    assert_eq!(read_addr(&mut &[0; 18][..], 4).unwrap(), None);
+    assert!(read_addr(&mut &[0; 5][..], 1).is_err());
+    assert!(read_addr(&mut &[][..], 9).is_err());
 }

@@ -23,7 +23,9 @@ const NEVER: &[&str] = &[
 ];
 
 pub fn allowed(exe: &str) -> bool {
-    !NEVER.contains(&exe)
+    let name = exe.to_lowercase();
+    name.len() > 4 && name.ends_with(".exe") && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !name.chars().any(char::is_control) && !NEVER.contains(&name.as_str())
 }
 
 fn image_name(pid: u32) -> Option<String> {
@@ -32,7 +34,7 @@ fn image_name(pid: u32) -> Option<String> {
         if h.is_null() {
             return None;
         }
-        let mut buf = [0u16; 1024];
+        let mut buf = vec![0u16; 32768];
         let mut len = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
         CloseHandle(h);
@@ -76,25 +78,8 @@ pub fn foreground_app() -> Option<String> {
 
 /// Process IDs of every running process with this executable name.
 pub fn pids_of(exe: &str) -> HashSet<u32> {
-    let mut out = HashSet::new();
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap == INVALID_HANDLE_VALUE {
-            return out;
-        }
-        let mut e: PROCESSENTRY32W = std::mem::zeroed();
-        e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut ok = Process32FirstW(snap, &mut e);
-        while ok != 0 {
-            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            if String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case(exe) {
-                out.insert(e.th32ProcessID);
-            }
-            ok = Process32NextW(snap, &mut e);
-        }
-        CloseHandle(snap);
-    }
-    out
+    let name = exe.to_lowercase();
+    all_processes().into_iter().filter(|p| p.2 == name).map(|p| p.0).collect()
 }
 
 fn is_local(ip: Ipv4Addr) -> bool {
@@ -228,4 +213,13 @@ pub fn tcp_connections(pids: &HashSet<u32>) -> Vec<(u32, std::net::SocketAddrV4)
         })
         .filter(|(_, a)| !is_local(*a.ip()))
         .collect()
+}
+
+#[test]
+fn executable_names_only() {
+    for name in ["", ".exe", "SIDEROUTE.EXE", "Svchost.exe", "C:\\app.exe", "foo/bar.exe", "*.exe"] {
+        assert!(!allowed(name));
+    }
+    assert!(allowed("DISCORD.EXE"));
+    assert!(allowed("Çağrı.exe"));
 }

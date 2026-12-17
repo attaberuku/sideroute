@@ -43,8 +43,12 @@ try {
     Assert-Trace $direct off
     Invoke-App $Setup 'setup --quiet --warp'
     Assert-Ready
+    $probe = & $direct -q -4 --socks5 127.0.0.1:40871 -fsS --max-time 20 https://www.cloudflare.com/cdn-cgi/trace
+    if ($LASTEXITCODE -or $probe -notcontains 'warp=on') { throw 'SOCKS tunnel failed' }
+    Write-Host 'SOCKS tunnel OK'
     $registration = (Get-FileHash "$data\warp.json").Hash
     Invoke-App $app 'toggle SrPicked.exe'
+    Start-Sleep 3
     Assert-Trace $selected on
     Assert-Trace $direct off
     Invoke-App $app 'toggle SrPicked.exe'
@@ -66,6 +70,12 @@ try {
     Assert-Trace $selected on
     Assert-Trace $direct off
 } catch {
+    Get-NetAdapter | Format-Table InterfaceDescription, Status
+    Get-NetAdapterBinding | Where-Object DisplayName -match 'Filter|NT Kernel' | Format-Table DisplayName, Enabled
+    Get-ChildItem "$pf\logs" -File -ErrorAction SilentlyContinue | ForEach-Object {
+        Get-Content $_ -Tail 15 | Where-Object { $_ -match 'associated|running|failed|error' } |
+            ForEach-Object { $_ -replace '\b(\d+\.){3}\d+','[address]' }
+    }
     Get-Service ProxiFyreService -ErrorAction SilentlyContinue | Format-Table Status, Name
     Get-ScheduledTaskInfo Sideroute -ErrorAction SilentlyContinue | Format-Table LastTaskResult
     Get-Content "$data\Sideroute.log" -ErrorAction SilentlyContinue -Tail 20 |

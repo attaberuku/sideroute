@@ -8,7 +8,7 @@ use std::time::Duration;
 use windows_sys::Win32::System::Services::{
     CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_HANDLE,
     SC_MANAGER_CONNECT, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS,
-    SERVICE_STOP, SERVICE_STOPPED, StartServiceW,
+    SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_START_PENDING, StartServiceW,
 };
 
 const SERVICE: &str = "ProxiFyreService";
@@ -83,11 +83,17 @@ pub fn installed() -> bool {
 
 pub fn stop() -> Result<(), String> {
     let Some(svc) = Service::open() else { return Ok(()) };
+    if svc.state() == SERVICE_START_PENDING {
+        svc.wait_for(SERVICE_RUNNING);
+    }
     if svc.state() == SERVICE_STOPPED {
         return Ok(());
     }
     let mut st: SERVICE_STATUS = unsafe { std::mem::zeroed() };
-    unsafe { ControlService(svc.1, SERVICE_CONTROL_STOP, &mut st) };
+    if svc.state() != SERVICE_STOP_PENDING && unsafe { ControlService(svc.1, SERVICE_CONTROL_STOP, &mut st) } == 0 {
+        let e = std::io::Error::last_os_error();
+        if svc.state() != SERVICE_STOPPED { return Err(format!("ProxiFyre: {e}")); }
+    }
     if svc.wait_for(SERVICE_STOPPED) { Ok(()) } else { Err("ProxiFyre did not stop".into()) }
 }
 
@@ -96,9 +102,8 @@ pub fn apply(apps: &[String], port: u16) -> Result<(), String> {
     if !installed() {
         return Err("ProxiFyre is not installed (run the installer again)".into());
     }
-    stop()?;
     if apps.is_empty() {
-        return Ok(());
+        return stop();
     }
     let path = install_dir().join("app-config.json");
     // keep a configuration that was there before Sideroute took over
@@ -110,7 +115,7 @@ pub fn apply(apps: &[String], port: u16) -> Result<(), String> {
         }
     }
     let config = serde_json::json!({
-        "logLevel": "Error",
+        "logLevel": "Info",
         "bypassLan": true,
         "proxies": [{
             "appNames": apps,
@@ -122,12 +127,19 @@ pub fn apply(apps: &[String], port: u16) -> Result<(), String> {
         }],
         "excludes": []
     });
+    let bytes = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
+    if state_name() == "running" && std::fs::read(&path).is_ok_and(|v| v == bytes) {
+        return Ok(());
+    }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?)
+    std::fs::write(&tmp, bytes)
         .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    stop()?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
     let svc = Service::open().ok_or("ProxiFyre service not found")?;
-    unsafe { StartServiceW(svc.1, 0, std::ptr::null()) };
+    if unsafe { StartServiceW(svc.1, 0, std::ptr::null()) } == 0 {
+        return Err(format!("ProxiFyre: {}", std::io::Error::last_os_error()));
+    }
     crate::log::log(&format!("ProxiFyre: redirecting {}", apps.join(", ")));
     if svc.wait_for(SERVICE_RUNNING) { Ok(()) } else { Err("ProxiFyre did not start (see the logs folder next to ProxiFyre.exe)".into()) }
 }
