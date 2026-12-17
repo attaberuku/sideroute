@@ -18,7 +18,7 @@ Compare all 64 hexadecimal characters, ignoring case. If the line is missing, th
 - Sideroute is unsigned. It asks for administrator access to install the app and WireGuardNT under Program Files, manage the network filter and configure Windows. It keeps pairing keys and app choices under ProgramData with access restricted to administrators and SYSTEM.
 - When ProxiFyre is missing, setup downloads its 2.6.4 installer from GitHub over HTTPS, checks its pinned SHA-256 and runs it quietly. This upstream installer is unsigned. Its Windows Packet Filter driver redirects selected apps. Windows reported a valid Microsoft Windows Hardware Compatibility Publisher signature on the installed `ndisrd.sys`.
 - Setup adds a Start menu shortcut, an uninstall entry and an inbound UDP block rule for Sideroute. The Sideroute task runs the tray with elevated rights for the signed-in user. Its logon trigger follows your autostart choice.
-- Uninstall removes these entries, restores the previous ProxiFyre configuration and keeps pairing and selections unless you request a purge. When uninstalling from the installed app, Windows deletes the running executable on restart. ProxiFyre and Windows Packet Filter remain available to other apps.
+- Uninstall removes these entries, restores the previous ProxiFyre configuration and clears your app selections. It keeps your pairing unless you request a purge. When uninstalling from the installed app, Windows deletes the running executable on restart. ProxiFyre and Windows Packet Filter remain available to other apps.
 
 If a verified file still triggers an alert, the user or maintainer can request a review through [Sophos Submit a Sample](https://support.sophos.com/support/s/filesubmission) or [Microsoft Security Intelligence](https://www.microsoft.com/en-us/wdsi/filesubmission). Choose the incorrect detection option and identify the exact file flagged. Share a sample only if you have permission.
 
@@ -34,6 +34,6 @@ ProxiFyre yoksa kurulum GitHub’dan HTTPS ile imzasız ProxiFyre 2.6.4 kurulum 
 
 Kurulum Başlat menüsüne kısayol, Ayarlar’a kaldırma kaydı ve güvenlik duvarına Sideroute için gelen UDP trafiğini engelleyen bir kural ekler. Zamanlanmış görev, uygulamayı senin hesabında yönetici yetkisiyle çalıştırır. Oturum açtığında başlayıp başlamayacağını sen seçersin.
 
-Kaldırma işlemi bu kayıtları siler ve önceki ProxiFyre ayarlarını geri yükler. Verilerini silmeyi seçmezsen eşleştirmen ve seçimlerin kalır. Kurulu uygulamadan kaldırırsan Windows çalışan dosyayı yeniden başlatınca siler. ProxiFyre ve Windows Packet Filter diğer uygulamalar için kalır.
+Kaldırma işlemi bu kayıtları siler ve önceki ProxiFyre ayarlarını geri yükler. Uygulama seçimlerin silinir. Verilerini silmeyi seçmezsen eşleştirmen kalır. Kurulu uygulamadan kaldırırsan Windows çalışan dosyayı yeniden başlatınca siler. ProxiFyre ve Windows Packet Filter diğer uygulamalar için kalır.
 
 Doğruladığın dosya hâlâ uyarı veriyorsa sen veya proje sorumlusu [Sophos](https://support.sophos.com/support/s/filesubmission) ya da [Microsoft](https://www.microsoft.com/en-us/wdsi/filesubmission) üzerinden yanlış algılama bildirimi gönderebilir. Uyarıdaki dosyayı belirt. Yalnızca paylaşma iznin olan dosyaları gönder.

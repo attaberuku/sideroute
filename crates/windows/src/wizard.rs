@@ -238,6 +238,15 @@ fn page(h: HWND, next: Page, message: &str) {
     } else {
         t("Install", "Kur")
     };
+    let setup_note = || {
+        if crate::redirect::installed() {
+            t("Setup uses the installed ProxiFyre. WARP terms apply if selected.",
+              "Kurulu ProxiFyre kullanılır. WARP’ı seçersen kullanım koşulları geçerlidir.")
+        } else {
+            t("Setup downloads and installs ProxiFyre and its network filter driver.\r\nWARP terms apply if selected.",
+              "ProxiFyre ve ağ filtresi sürücüsü indirilip kurulur.\r\nWARP’ı seçersen kullanım koşulları geçerlidir.")
+        }
+    };
     let (title, sub, summary, note, action) = match next {
         Page::Welcome if w.remove => (
             t("Remove Sideroute?", "Sideroute kaldırılsın mı?"),
@@ -271,20 +280,14 @@ fn page(h: HWND, next: Page, message: &str) {
                     "Cloudflare WARP’ı ücretsiz kullan. Kurulumdan sonra uygulamalarını seç.",
                 )
             },
-            t(
-                "Setup downloads and installs ProxiFyre and its network filter driver if needed. WARP terms apply.",
-                "Gerekirse ProxiFyre ve ağ filtresi sürücüsü indirilip kurulur. WARP’ı seçersen koşulları geçerlidir.",
-            ),
+            setup_note(),
             install,
         ),
         Page::Options => (
             "",
             "",
             t("Choose a connection", "Bağlantını seç"),
-            t(
-                "Setup downloads and installs ProxiFyre and its network filter driver if needed.",
-                "Gerekirse ProxiFyre ve ağ filtresi sürücüsü indirilip kurulur.",
-            ),
+            setup_note(),
             install,
         ),
         Page::Progress => (
