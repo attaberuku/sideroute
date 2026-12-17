@@ -39,8 +39,9 @@ The tunnel can end at:
 - **One-step setup.** On Windows a regular installer. On Linux and on the server, one command each,
   plus one pairing code (or none with WARP).
 - **Tunnel protection.**
-  - A kill switch: if the tunnel drops, tunneled apps go offline instead of going around it.
-  - IPv6 is blocked for tunneled apps.
+  - If the tunnel drops, redirected connections fail. On Windows this requires active
+    ProxiFyre filtering. Programs can connect directly during startup or filter restarts.
+  - The filter blocks new IPv6 connections for selected apps. See the limitations below.
   - LAN addresses (printers, NAS) stay local.
 - **Secure pairing.** Keys are generated on your device, the private key never leaves it, and the
   pairing code pins the server's certificate.
@@ -88,8 +89,8 @@ flowchart LR
 - **Windows.**
   - A WireGuard adapter (wireguard-nt) carries the tunnel.
   - ProxiFyre redirects the chosen programs to a small SOCKS5 server inside Sideroute.
-  - That server sends their connections out pinned to the tunnel adapter. Nothing else on the
-    system uses the adapter.
+  - That server pins outgoing connections to the tunnel adapter. Windows normally prefers
+    the physical adapter for other traffic.
 - **Pairing.** The server's one-time code carries its address, a secret and its TLS certificate
   fingerprint. The client sends only its WireGuard public key and gets back the tunnel settings.
   Details are in [docs/PROTOCOL.md](docs/PROTOCOL.md). WARP mode registers a device through

@@ -195,7 +195,7 @@ fn draw(d: &DRAWITEMSTRUCT) {
             SetTextColor(dc, accent);
             DrawTextW(
                 dc,
-                wide(&format!("{} {}", t("Includes", "Dahil"), row.helpers)).as_ptr(),
+                wide(&format!("{} {}", t("Includes", "Yardımcı program ·"), row.helpers)).as_ptr(),
                 -1,
                 &mut sub,
                 flags,

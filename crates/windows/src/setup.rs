@@ -71,6 +71,7 @@ fn wide(s: &str) -> Vec<u16> {
 fn run_hidden(prog: &str, args: &[&str]) -> Result<String, String> {
     let out = Command::new(prog)
         .current_dir(system32(""))
+        .env("PSModulePath", system32(r"WindowsPowerShell\v1.0\Modules"))
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -143,7 +144,12 @@ fn install_filter() -> Result<(), String> {
         let status = Command::new(&setup).current_dir(install_dir()).args(["/quiet", "/norestart"]).status().map_err(|e| format!("ProxiFyre: {e}"))?;
         drop(image);
         if !existed && shortcut.exists() {
-            std::fs::remove_file(shortcut).map_err(|e| format!("ProxiFyre shortcut: {e}"))?;
+            use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_DELETE, SHCNF_PATHW, SHCNF_FLUSHNOWAIT};
+            std::fs::remove_file(&shortcut).map_err(|e| format!("ProxiFyre shortcut: {e}"))?;
+            unsafe {
+                SHChangeNotify(SHCNE_DELETE as i32, SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+                    wide(&shortcut.to_string_lossy()).as_ptr().cast(), std::ptr::null());
+            }
         }
         if !(status.success() || status.code() == Some(3010)) || !redirect::installed() {
             return Err(format!("{} ({:?})", t("Restart Windows, then install ProxiFyre and retry.",
@@ -172,7 +178,9 @@ if ($rule) {{
 if (${install}) {{
     New-NetFirewallRule -Name $name -DisplayName 'Sideroute (UDP)' -Program $exe -Direction Inbound -Protocol UDP -Action Block -Profile Any | Out-Null
 }}"#);
-    run_hidden(&system32(r"WindowsPowerShell\v1.0\powershell.exe"), &["-NoProfile","-NonInteractive","-Command",&script]).map(|_| ())
+    run_hidden(&system32(r"WindowsPowerShell\v1.0\powershell.exe"), &["-NoProfile","-NonInteractive","-Command",&script])
+        .map(|_| ()).map_err(|_| t("Could not configure Windows Firewall. Check its service and try again.",
+            "Windows Güvenlik Duvarı ayarlanamadı. Hizmeti kontrol edip tekrar dene.").into())
 }
 
 fn xml_escape(s: &str) -> String {

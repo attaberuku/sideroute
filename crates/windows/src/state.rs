@@ -83,6 +83,10 @@ pub fn lock() -> Result<fs::File, String> {
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Routes {
     pub apps: Vec<String>,
+    /// Last observed local image for the icon and description after reboot.
+    /// Never used for main-program routing or execution.
+    #[serde(default)]
+    pub images: std::collections::BTreeMap<String, String>,
     pub related: std::collections::BTreeMap<String, Vec<String>>,
 }
 
@@ -99,7 +103,7 @@ impl Routes {
         let mut routes: Self = if path("routes.json").try_exists().map_err(|e| e.to_string())? {
             read("routes.json")?
         } else {
-            Self { apps: read("apps.json")?, related: read("related.json")? }
+            Self { apps: read("apps.json")?, related: read("related.json")?, ..Self::default() }
         };
         // Older releases stored only helper basenames. Rediscover those from
         // live process trees instead of routing every Update.exe on the PC.

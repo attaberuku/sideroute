@@ -54,10 +54,15 @@ fn apply(old: &state::Routes, routes: &state::Routes, changed: &[String]) -> Res
 /// the tray started at logon, or while the redirector was being recovered.
 /// Snapshot once and close only those programs' established Internet sockets.
 fn reconnect(names: &[String]) -> usize {
-    let pids = procs::all_processes().into_iter()
-        .filter_map(|(pid, _, exe)| (names.contains(&exe) || (names.iter().any(|n| n.rsplit_once('\\').is_some_and(|(_, file)| file.to_lowercase() == exe)) &&
-            procs::image_path(pid).is_some_and(|p| names.iter().any(|n| n.eq_ignore_ascii_case(&p))))).then_some(pid))
-        .collect();
+    let pids = procs::all_processes().into_iter().filter_map(|(pid, _, exe)| {
+        if names.contains(&exe) { return Some(pid); }
+        // Only query the full path for candidate helpers. A sibling app
+        // running an unrelated Update.exe must keep its own TCP sessions.
+        let mut helpers = names.iter().filter(|n| n.rsplit_once('\\').is_some_and(|(_, file)| file.to_lowercase() == exe));
+        let first = helpers.next()?;
+        let path = procs::image_path(pid)?;
+        (first.eq_ignore_ascii_case(&path) || helpers.any(|n| n.eq_ignore_ascii_case(&path))).then_some(pid)
+    }).collect();
     procs::close_connections(&pids)
 }
 
@@ -82,10 +87,14 @@ pub fn toggle(exe: &str) -> Result<bool, String> {
     let mut changed = vec![exe.clone()];
     let now = if let Some(i) = apps.iter().position(|a| *a == exe) {
         apps.remove(i);
+        routes.images.remove(&exe);
         changed.extend(related.remove(&exe).unwrap_or_default());
         false
     } else {
         apps.push(exe.clone());
+        if let Some(path) = procs::pids_of(&exe).into_iter().find_map(procs::image_path) {
+            routes.images.insert(exe.clone(), path);
+        }
         // like on Linux, the whole program goes: also what it started under other names
         let mut kids: Vec<String> = procs::helpers(&exe);
         kids.sort();

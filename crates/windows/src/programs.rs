@@ -97,11 +97,18 @@ pub fn lists() -> [Vec<Row>; 2] {
     CACHE.with_borrow_mut(|cache| {
         cache.retain(|name, _| running.contains(name) || routes.apps.contains(name));
         for name in running.iter().chain(&routes.apps) {
-            let Some(path) = path_for(name) else { continue };
-            if !path.as_bytes().get(1..3).is_some_and(|v| v == b":\\") {
+            let Some(path) = path_for(name).or_else(|| routes.images.get(name).cloned()) else {
+                continue;
+            };
+            if path.as_bytes().get(1..3) != Some(b":\\")
+                || !path.rsplit('\\').next().is_some_and(|n| n.to_lowercase() == *name)
+            {
                 continue;
             }
             if cache.get(name).is_some_and(|info| info.path == path) {
+                continue;
+            }
+            if !std::path::Path::new(&path).is_file() {
                 continue;
             }
             let w = wide(&path);

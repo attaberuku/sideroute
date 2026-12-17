@@ -39,9 +39,9 @@ Tünelin çıkış noktası iki yerden biri olabilir:
 - **Tek adımda kurulum.** Windows'ta sıradan bir kurulum programı. Linux'ta ve sunucuda tek komut,
   artı bir eşleştirme kodu (WARP'ta o da yok).
 - **Tünel koruması.**
-  - Kill switch var: tünel düşerse tüneldeki uygulamalar başka yoldan çıkmak yerine çevrimdışı
-    kalır.
-  - Tüneldeki uygulamalar için IPv6 engellenir.
+  - Tünel düşerse yönlendirilen bağlantılar kesilir. Windows’ta bunun için ProxiFyre filtresinin
+    çalışması gerekir. Açılışta veya filtre yeniden başlarken programlar doğrudan bağlanabilir.
+  - Filtre, seçilen uygulamaların yeni IPv6 bağlantılarını engeller. Sınırlamalar aşağıda.
   - Yerel ağ adresleri (yazıcı, NAS) yerelde kalır.
 - **Güvenli eşleştirme.** Anahtarlar cihazında üretilir, özel anahtar cihazdan hiç çıkmaz.
   Eşleştirme kodu sunucunun sertifikasını sabitler.
@@ -90,8 +90,8 @@ flowchart LR
 - **Windows.**
   - Tüneli bir WireGuard bağdaştırıcısı (wireguard-nt) taşır.
   - ProxiFyre, seçilen programları Sideroute içindeki küçük bir SOCKS5 sunucusuna yönlendirir.
-  - Bu sunucu bağlantıları yalnızca tünel bağdaştırıcısından dışarı çıkarır. Sistemde başka hiçbir
-    şey bu bağdaştırıcıyı kullanmaz.
+  - Bu sunucu bağlantıları tünel bağdaştırıcısına sabitler. Windows diğer trafik için normalde
+    fiziksel bağdaştırıcıyı tercih eder.
 - **Eşleştirme.** Sunucunun tek kullanımlık kodu adresini, bir gizli değeri ve TLS sertifikasının
   parmak izini taşır. İstemci yalnızca WireGuard açık anahtarını gönderir ve tünel ayarlarını
   alır. Ayrıntılar [docs/PROTOCOL.md](docs/PROTOCOL.md)'de. WARP modunda ise Cloudflare'in kendi
