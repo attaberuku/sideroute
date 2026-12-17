@@ -310,6 +310,21 @@ impl Drop for SetupGuard {
     fn drop(&mut self) { unsafe { CloseHandle(self.0) }; }
 }
 
+/// CopyFile inherits the source read-only attribute, e.g. from installation
+/// media. Such files cannot be replaced or removed even by an administrator.
+fn writable(path: &Path) -> Result<(), String> {
+    let mut permissions = match std::fs::metadata(path) {
+        Ok(m) => m.permissions(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    if permissions.readonly() {
+        permissions.set_readonly(false);
+        std::fs::set_permissions(path, permissions).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 /// What the user picked for pairing.
 #[derive(Clone)]
 pub enum Pairing {
@@ -361,12 +376,18 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
     step(3, t("Copying files...", "Dosyalar kopyalanıyor..."));
     let dir = install_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    stop_running()?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     if !running_installed() {
         let staged = dir.join("Sideroute.new");
-        std::fs::copy(&me, &staged).and_then(|_| std::fs::rename(staged, installed_exe()))
+        writable(&staged)?;
+        std::fs::copy(&me, &staged).map_err(|e| format!("{}: {e}", staged.display()))?;
+        writable(&staged)?;
+        writable(&installed_exe())?;
+        stop_running()?;
+        std::fs::rename(staged, installed_exe())
             .map_err(|e| format!("{}: {e}", installed_exe().display()))?;
+    } else {
+        stop_running()?;
     }
     for (name, data) in [
         ("wireguard.dll", payload::WIREGUARD_DLL),
@@ -409,6 +430,8 @@ pub fn uninstall(purge: bool) -> Result<(), String> {
     // this program may be running from the folder: remove it once we have exited
     let dir = install_dir();
     if !dir.exists() { return Ok(()); }
+    writable(&installed_exe())?;
+    writable(&dir.join("Sideroute.new"))?;
     if !running_installed() {
         return std::fs::remove_dir_all(dir).map_err(|e| e.to_string());
     }

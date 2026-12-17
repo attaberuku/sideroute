@@ -85,6 +85,8 @@ try {
     Assert-Ready
     Assert-Trace $selected on
     Clear-Content "$data\Sideroute.log"
+    # v0.1.0 inherited this attribute when run from read-only installation media.
+    (Get-Item $app).IsReadOnly = $true
     Invoke-App $Setup 'setup --quiet'
     Assert-Ready
     if ((Get-Content -Raw "$data\client.json" | ConvertFrom-Json).warp.id -ne $registration) { throw 'Registration changed' }
