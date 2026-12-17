@@ -5,9 +5,9 @@ import shlex
 import json
 import sys
 from pathlib import Path
-from PyQt6.QtCore import QLocale, QSize, QProcess, QTimer, Qt, pyqtSlot
+from PyQt6.QtCore import QLocale, QSettings, QSize, QProcess, QTimer, Qt, pyqtSlot
 from PyQt6.QtDBus import QDBusConnection, QDBusMessage
-from PyQt6.QtGui import QIcon
+from PyQt6.QtGui import QColor, QIcon, QPalette
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
@@ -30,6 +30,47 @@ WARP = t("Use Cloudflare WARP", "Cloudflare WARP kullan")
 OFF = t("Route all programs directly", "Tüm programları doğrudan bağla")
 REPORT = t("Troubleshooting report", "Sorun giderme raporu")
 QUIT = t("Quit (programs connect directly)", "Çık (programlar doğrudan bağlanır)")
+
+
+def desktop_palette(app):
+    """Qt 6 without a matching platform theme (notably Plasma 5) defaults to light."""
+    if app.palette().window().color().lightness() < 128:
+        return
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")
+    dark = False
+    if "KDE" in desktop:
+        config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "kdeglobals"
+        colors = QSettings(str(config), QSettings.Format.IniFormat)
+        background = colors.value("Colors:Window/BackgroundNormal")
+        if isinstance(background, list) and len(background) == 3:
+            try:
+                dark = QColor(*map(int, background)).lightness() < 128
+            except (ValueError, OverflowError):
+                pass
+    elif "GNOME" in desktop:
+        settings = QProcess()
+        settings.start("/usr/bin/gsettings", ["get", "org.gnome.desktop.interface", "color-scheme"])
+        if settings.waitForFinished(500):
+            dark = b"prefer-dark" in bytes(settings.readAllStandardOutput())
+        else:
+            settings.kill()
+    if not dark:
+        return
+    app.setStyle("Fusion")
+    palette = app.palette()
+    role = QPalette.ColorRole
+    for roles, color in [
+        ([role.Window, role.Button], "#2a2e32"),
+        ([role.Base, role.ToolTipBase], "#1b1e20"),
+        ([role.WindowText, role.Text, role.ButtonText, role.ToolTipText, role.HighlightedText], "#eff0f1"),
+        ([role.PlaceholderText], "#aeb4ba"),
+        ([role.Highlight], "#21699a"),
+    ]:
+        for item in roles:
+            palette.setColor(item, QColor(color))
+    for item in (role.WindowText, role.Text, role.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, item, QColor("#a0a6ac"))
+    app.setPalette(palette)
 
 
 def catalog():
@@ -115,8 +156,11 @@ class Desktop(QWidget):
         more.setMenu(self.options)
         header.addWidget(more)
         layout.addLayout(header)
+        self.setup = QPushButton(WARP)
+        self.setup.clicked.connect(self.warp)
+        self.setup.hide()
+        layout.addWidget(self.setup)
         self.active = Programs()
-        self.active.setMaximumHeight(150)
         self.active_title = QLabel(EMPTY)
         self.active_title.setObjectName("section")
         layout.addWidget(self.active_title)
@@ -152,8 +196,11 @@ class Desktop(QWidget):
         self.task = QProcess(self)
         self.task.finished.connect(self.done)
         self.task.errorOccurred.connect(self.start_error)
-        self.tray.show()
-        self.timer.start(4000)
+        if self.tray.isSystemTrayAvailable():
+            self.tray.show()
+        else:
+            QTimer.singleShot(10000, self.tray.show)
+        self.timer.start(5000)
         self.run(["resume"])
 
     def activate_tray(self, reason):
@@ -176,6 +223,8 @@ class Desktop(QWidget):
         event.ignore()
 
     def refresh(self):
+        if not self.isVisible() and not self.tray.isSystemTrayAvailable():
+            return
         if not self.busy and self.poll.state() == QProcess.ProcessState.NotRunning:
             self.poll.start(CLI, ["desktop-state"])
 
@@ -199,6 +248,7 @@ class Desktop(QWidget):
             "connected": t("Connected", "Bağlı") + " · " + provider,
             "stale": t("No answer. Check your network", "Yanıt yok. Ağınızı denetleyin") + " · " + provider,
         }[state["health"]]
+        self.setup.setVisible(state["health"] == "unpaired")
         self.status.setText(status)
         self.tray.setToolTip("Sideroute · " + status)
         if state == self.state or self.menu.isVisible():
@@ -214,6 +264,7 @@ class Desktop(QWidget):
             if active:
                 self.active_title.setText(REMOVE if apps else EMPTY)
                 view.setVisible(bool(apps))
+                view.setFixedHeight(6 + min(3, len(apps)) * 45)
                 self.menu.addAction(self.active_title.text()).setEnabled(False)
                 menu = self.menu
             else:
@@ -224,7 +275,8 @@ class Desktop(QWidget):
             rows = []
             for key, (binary, pid) in apps.items():
                 alias = key.partition(":")[2].split("/")[0]
-                entry = self.entries.get(alias.casefold()) or self.entries.get(binary.casefold()) or self.entries.get(binary.casefold().removesuffix("-bin"))
+                entry = (self.entries.get(alias.casefold()) or self.entries.get(binary.casefold())
+                         or self.entries.get(binary.casefold().removesuffix("-bin")))
                 if not entry and not active and not key.startswith("image:"):
                     continue
                 name, icon = entry or (binary, "")
@@ -234,6 +286,13 @@ class Desktop(QWidget):
                     name += " · " + (str(pid) if pid else key)
                 if not pid:
                     name += t(" · next launch", " · sonraki açılışta")
+                if not icon and pid and key.startswith("image:"):
+                    try:
+                        mount = next(p for p in Path(f"/proc/{pid}/exe").readlink().parents
+                                     if p.name.startswith(".mount_"))
+                        icon = str(mount / ".DirIcon")
+                    except (OSError, StopIteration):
+                        pass
                 picture = QIcon(icon) if icon.startswith("/") else QIcon.fromTheme(icon)
                 if picture.isNull():
                     picture = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
@@ -281,7 +340,24 @@ class Desktop(QWidget):
         dialog.resize(550, 400)
         view = QPlainTextEdit()
         view.setReadOnly(True)
-        view.setPlainText(bytes(self.task.readAllStandardOutput()).decode(errors="replace"))
+        report = bytes(self.task.readAllStandardOutput()).decode(errors="replace")
+        if t(False, True):
+            for en, tr in {
+                "Provider:": "Sağlayıcı:", "Tunnel:": "Tünel:", "server": "sunucu",
+                "Tunneled processes": "Tüneldeki süreçler", "traffic:": "trafik:",
+                "received": "alındı", "sent": "gönderildi", "policy:": "ilke:",
+                "installed": "kurulu", "missing": "eksik", "unpaired": "eşleştirilmedi",
+                "connected": "bağlı", "waiting": "bekleniyor", "down": "kapalı",
+                "unknown": "bilinmiyor", "broken": "kesildi", "stale": "yanıt yok",
+                "NSS resolve module configured": "NSS resolve modülü yapılandırılmış",
+                "system lookups may bypass tunnel": "sistem sorguları tüneli atlayabilir",
+                "Direct HTTPS": "Doğrudan HTTPS", "Tunnel HTTPS": "Tünel üzerinden HTTPS",
+                "OK, IP masked": "Başarılı, IP gizli", "Same exit IP": "Çıkış IP’si aynı",
+                "no answer": "yanıt yok", "true": "evet", "false": "hayır",
+                "skipped (route a program first)": "atlandı (önce bir programı tünele alın)",
+            }.items():
+                report = report.replace(en, tr)
+        view.setPlainText(report)
         layout = QVBoxLayout(dialog)
         layout.addWidget(view)
         copy = QPushButton(t("Copy report", "Raporu kopyala"))
@@ -344,6 +420,7 @@ def main():
         if stopping or "--login" not in sys.argv:
             bus.call(QDBusMessage.createMethodCall(BUS, "/", "", "stop" if stopping else "present"))
         return
+    desktop_palette(app)
     window = Desktop()
     bus.registerObject("/", window, QDBusConnection.RegisterOption.ExportAllSlots)
     if "--login" not in sys.argv:
