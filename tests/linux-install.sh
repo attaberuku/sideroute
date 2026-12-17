@@ -135,6 +135,9 @@ server_install() {
 }
 server_install
 server_install
+if curl -fsSL "$latest/install-server.sh" | sudo bash -s -- --port 0 --no-pair; then exit 1; fi
+systemctl is-active -q sideroute-wg.service
+systemctl is-active -q sideroute.service
 sudo sideroute-server pair --no-qr | awk '/^    sr1:/{print $1}' |
     sudo env -u SUDO_UID SIDEROUTE_CONFIG_DIR=/run/sr-client target/debug/sideroute-helper pair
 sudo sideroute-server status | grep -q '1 paired'

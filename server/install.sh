@@ -148,10 +148,17 @@ if [ -z "$ENDPOINT" ] && [ ! -f /etc/sideroute/server.json ]; then
 fi
 [ -n "$ENDPOINT" ] && INIT_ARGS+=(--endpoint "$ENDPOINT")
 # Stop with the old configuration so a port change removes the old firewall rules.
+restart=()
 if systemctl is-active -q sideroute-wg.service; then
+    restart+=(sideroute-wg.service)
+    if systemctl is-active -q sideroute.service; then restart+=(sideroute.service); fi
     systemctl stop sideroute-wg.service
 fi
-"$BIN" init "${INIT_ARGS[@]}"
+if ! "$BIN" init "${INIT_ARGS[@]}"; then
+    # init validates the replacement before atomically saving it.
+    if [ "${#restart[@]}" -gt 0 ]; then systemctl start "${restart[@]}"; fi
+    die "server configuration failed"
+fi
 
 echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/99-sideroute.conf
 sysctl -q -w net.ipv4.ip_forward=1
@@ -167,7 +174,8 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=$BIN up
-ExecStop=$BIN down
+# Also remove partial firewall rules if up fails halfway through.
+ExecStopPost=$BIN down
 
 [Install]
 WantedBy=multi-user.target
