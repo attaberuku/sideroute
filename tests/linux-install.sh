@@ -60,6 +60,8 @@ window.render(dict(health="connected", warp=True, active={"/firefox": ["Firefox"
 window.show()
 app.processEvents()
 assert not window.grab().isNull()
+assert not window.findChildren(ui.QPlainTextEdit)
+assert {ui.DETAILS, ui.ADVANCED} <= {b.text() for b in window.findChildren(ui.QPushButton)}
 assert window.available.count() == 2
 assert "6452" not in window.available.item(1).text()
 assert window.active.item(0).checkState() == ui.Qt.CheckState.Checked
@@ -120,6 +122,7 @@ test "$(cat "$HOME/.config/sideroute/apps.json")" = '{}'
 if grep -q app-sideroute.slice "/proc/$pid/cgroup"; then exit 1; fi
 kill "$pid" || true
 wait "$scope" || true
+bash tests/linux-app.sh
 sideroute uninstall
 test ! -e "$HOME/.config/sideroute/apps.json"
 sudo test ! -e /etc/sideroute/private.key
