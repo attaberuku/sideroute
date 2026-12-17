@@ -67,7 +67,8 @@ function Assert-LearnImage {
 }
 
 # Stretch the real monitor's stop/start interval. Suspend only our disposable
-# tray, after SCM reports STOPPED, and always resume it even on assertion failure.
+# tray as soon as SCM reports StopPending or Stopped. The service runs in
+# another process and can finish stopping while the tray is suspended.
 function Assert-Restart {
     if (!('SrPause' -as [type])) {
         Add-Type -TypeDefinition @'
@@ -81,16 +82,14 @@ public static class SrPause {
     $tray = Get-Process Sideroute
     $service = Get-Service ProxiFyreService
     $parentPath = "$env:TEMP\SrLaunch.exe"
-    $childPath = "$env:TEMP\SrChild.exe"
+    $helpers = @()
     Copy-Item "$env:SystemRoot\System32\cmd.exe" $parentPath
-    Copy-Item "$env:SystemRoot\System32\ping.exe" $childPath
     $parent = $null
     $loop = $null
     $stop = "$env:TEMP\SrStop"
     Remove-Item $stop -ErrorAction SilentlyContinue
     try {
         Invoke-App $app "toggle `"$parentPath`""
-        $before = (Get-Process ProxiFyre).Id
         $config = Get-Content -Raw "$pf\app-config.json" | ConvertFrom-Json
         if ($config.proxies[0].appNames -notcontains $selected) { throw 'Expected an exact path for the selected probe' }
         Assert-Trace $selected on
@@ -103,35 +102,59 @@ public static class SrPause {
             }
         }
         Wait-Until 'selected loop active' { (Receive-Job $loop -Keep) -contains 'on' }
-        $parent = Start-Process $parentPath -ArgumentList '/d /c SrChild.exe -n 90 127.0.0.1' -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        do {
-            $service.Refresh()
-            if ($timer.Elapsed.TotalSeconds -gt 20) { throw 'No helper restart' }
-        } until ($service.Status -eq 'Stopped')
-        if ([SrPause]::NtSuspendProcess($tray.Handle)) { throw 'Cannot pause monitor' }
-        try {
-            $service.Refresh()
-            if ($service.Status -ne 'Stopped') { throw 'Missed restart window' }
-            Assert-Trace $direct off
-            1..3 | ForEach-Object { Assert-Trace $selected blocked }
-        } finally {
-            if ([SrPause]::NtResumeProcess($tray.Handle)) { throw 'Cannot resume monitor' }
+        # Keep the leak probe running across attempts. Only a missed SCM
+        # transition is retryable. Each new helper forces a new configuration.
+        for ($attempt = 1; $attempt -le 4; $attempt++) {
+            $child = "SrChild$attempt.exe"
+            $childPath = Join-Path $env:TEMP $child
+            Copy-Item "$env:SystemRoot\System32\ping.exe" $childPath
+            $helpers += $childPath
+            $before = (Get-Process ProxiFyre).Id
+            $parent = Start-Process $parentPath -ArgumentList "/d /c $child -n 90 127.0.0.1" -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru
+            $caught = $false
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                $service.Refresh()
+                if ($service.Status -in 'StopPending','Stopped') {
+                    if ([SrPause]::NtSuspendProcess($tray.Handle)) { throw 'Cannot pause monitor' }
+                    try {
+                        $service.Refresh()
+                        if ($service.Status -eq 'StopPending') {
+                            $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(15))
+                        }
+                        if ($service.Status -eq 'Stopped') {
+                            $caught = $true
+                            Assert-Trace $direct off
+                            1..3 | ForEach-Object { Assert-Trace $selected blocked }
+                        }
+                    } finally {
+                        if ([SrPause]::NtResumeProcess($tray.Handle)) { throw 'Cannot resume monitor' }
+                    }
+                    break
+                }
+                if ($timer.Elapsed.TotalSeconds -gt 20) { break }
+            } while ($true)
+            Wait-Until 'helper restart' {
+                (Test-FilterReady) -and (Get-Process ProxiFyre).Id -ne $before -and
+                (Select-String -SimpleMatch -Quiet $child "$pf\app-config.json")
+            }
+            if ($caught) { break }
+            Write-Host "Missed restart window on attempt $attempt"
         }
-        Wait-Until 'helper restart' {
-            (Test-FilterReady) -and (Get-Process ProxiFyre).Id -ne $before -and
-            (Select-String -SimpleMatch -Quiet 'SrChild.exe' "$pf\app-config.json")
-        }
+        if (!$caught) { throw 'Missed every restart window' }
         Assert-Trace $selected on
     } finally {
         if ($loop) {
             New-Item -ItemType File $stop | Out-Null
             $loop | Wait-Job | Out-Null
         }
-        Get-Process SrChild -ErrorAction SilentlyContinue | Where-Object Path -eq $childPath | Stop-Process
+        foreach ($path in $helpers) {
+            Get-Process SrChild* -ErrorAction SilentlyContinue | Where-Object Path -eq $path | Stop-Process
+            Remove-Item $path
+        }
         if ($parent) { $null = $parent.WaitForExit(5000) }
         Invoke-App $app "toggle `"$parentPath`""
-        Remove-Item $parentPath,$childPath
+        Remove-Item $parentPath
         if ($loop) {
             Remove-Item $stop
             Receive-Job $loop -Wait -AutoRemoveJob -ErrorAction Stop | Out-Null
