@@ -57,6 +57,12 @@ try {
     Assert-Trace $direct off
     Invoke-App $app 'toggle SrPicked.exe'
     Assert-Trace $selected off
+    if ((Test-Path "$pf\app-config.json") -and (Select-String -SimpleMatch -Quiet '127.0.0.1:40871' "$pf\app-config.json")) {
+        throw 'Stale redirect after deselection'
+    }
+    # Exercise backup/restore in the same registration as the clean-install path.
+    Set-Content -Path "$pf\app-config.json" -Value '{"proxies":[{"appNames":["unused.exe"],"socks5ProxyEndpoint":"127.0.0.1:1080"}]}'
+    $previous = (Get-FileHash "$pf\app-config.json").Hash
     Invoke-App $app 'toggle SrPicked.exe'
     Assert-Trace $selected on
     # A partial write must not silently reset the rule or turn the app direct.
@@ -107,6 +113,7 @@ Wait-Until 'uninstall' {
     !(Get-NetAdapter -Name Sideroute -ErrorAction SilentlyContinue) -and
     !(Get-Process Sideroute -ErrorAction SilentlyContinue) -and
     (Get-Service ProxiFyreService).Status -eq 'Stopped' -and
-    (!(Test-Path "$pf\app-config.json") -or !(Select-String -SimpleMatch -Quiet '127.0.0.1:40871' "$pf\app-config.json"))
+    !(Test-Path "$pf\app-config.json.before-Sideroute") -and
+    (Test-Path "$pf\app-config.json") -and (Get-FileHash "$pf\app-config.json").Hash -eq $previous
 }
 Assert-Trace $direct off

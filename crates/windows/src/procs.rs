@@ -173,15 +173,33 @@ pub fn all_processes() -> Vec<(u32, u32, String)> {
     out
 }
 
+/// Parent IDs can be reused while the former process's children are alive.
+/// Never persist an unrelated executable on the strength of a stale PID.
+fn created(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() { return None; }
+        let [mut start, mut end, mut kernel, mut user] = [FILETIME::default(); 4];
+        let ok = GetProcessTimes(h, &mut start, &mut end, &mut kernel, &mut user);
+        CloseHandle(h);
+        (ok != 0).then_some((u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime))
+    }
+}
+
 /// Processes started by programs named `exe` (children, grandchildren...): (pid, name).
 pub fn descendants(exe: &str) -> Vec<(u32, String)> {
     let all = all_processes();
+    let mut times = std::collections::HashMap::new();
+    let mut time = |pid| *times.entry(pid).or_insert_with(|| created(pid));
     let mut set: HashSet<u32> = all.iter().filter(|p| p.2.eq_ignore_ascii_case(exe)).map(|p| p.0).collect();
     loop {
         let before = set.len();
         for p in &all {
             // pid 0/4 and reused parent ids would pull in the whole system
-            if p.1 > 4 && set.contains(&p.1) {
+            if p.1 > 4 && set.contains(&p.1) && !set.contains(&p.0) && !is_system_helper(&p.2)
+                && time(p.1).zip(time(p.0)).is_some_and(|(parent, child)| parent <= child) {
                 set.insert(p.0);
             }
         }

@@ -400,13 +400,6 @@ pub fn uninstall(purge: bool) -> Result<(), String> {
     let _ = std::fs::remove_file(start_menu_shortcut());
     let key = wide(UNINSTALL_KEY);
     unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, key.as_ptr()) };
-    let pf = redirect::install_dir().join("app-config.json");
-    let backup = redirect::install_dir().join("app-config.json.before-Sideroute");
-    if backup.exists() {
-        std::fs::rename(&backup, &pf).map_err(|e| e.to_string())?;
-    } else if std::fs::read_to_string(&pf).is_ok_and(|s| s.contains("127.0.0.1:40871")) {
-        std::fs::remove_file(&pf).map_err(|e| e.to_string())?;
-    }
     if purge {
         if let Some(w) = state::load_warp() {
             let _ = sideroute_net::warp_delete(&w);

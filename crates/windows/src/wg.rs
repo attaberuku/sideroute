@@ -130,7 +130,7 @@ impl Api {
     }
 
     fn load_library() -> Result<Api, String> {
-        let dll = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("wireguard.dll");
+        let dll = crate::setup::install_dir().join("wireguard.dll");
         let path: Vec<_> = dll.as_os_str().encode_wide().chain(Some(0)).collect();
         let module: HMODULE = unsafe {
             LoadLibraryExW(path.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR)

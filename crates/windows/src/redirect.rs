@@ -11,6 +11,8 @@ use windows_sys::Win32::System::Services::{
     SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_START_PENDING, StartServiceW,
 };
 
+use crate::i18n::t;
+
 const SERVICE: &str = "ProxiFyreService";
 
 pub fn install_dir() -> PathBuf {
@@ -81,7 +83,7 @@ pub fn installed() -> bool {
     Service::open().is_some()
 }
 
-pub fn stop() -> Result<(), String> {
+fn stop_service() -> Result<(), String> {
     let Some(svc) = Service::open() else { return Ok(()) };
     if svc.state() == SERVICE_START_PENDING {
         svc.wait_for(SERVICE_RUNNING);
@@ -94,13 +96,51 @@ pub fn stop() -> Result<(), String> {
         let e = std::io::Error::last_os_error();
         if svc.state() != SERVICE_STOPPED { return Err(format!("ProxiFyre: {e}")); }
     }
-    if svc.wait_for(SERVICE_STOPPED) { Ok(()) } else { Err("ProxiFyre did not stop".into()) }
+    if svc.wait_for(SERVICE_STOPPED) { Ok(()) } else { Err(t("ProxiFyre did not stop. Restart Windows and retry.", "ProxiFyre durmadı. Windows’u yeniden başlatıp tekrar dene.").into()) }
+}
+
+fn start_service() -> Result<(), String> {
+    let svc = Service::open().ok_or(t("Run setup again to install ProxiFyre.", "ProxiFyre için kurulumu tekrar çalıştır."))?;
+    if unsafe { StartServiceW(svc.1, 0, std::ptr::null()) } == 0 {
+        return Err(format!("ProxiFyre: {}", std::io::Error::last_os_error()));
+    }
+    if svc.wait_for(SERVICE_RUNNING) { Ok(()) } else {
+        Err(t("ProxiFyre did not start. Restart Windows and run setup again.",
+              "ProxiFyre başlamadı. Windows’u yeniden başlat ve kurulumu tekrar çalıştır.").into())
+    }
+}
+
+fn ours(path: &std::path::Path) -> bool {
+    let Ok(bytes) = std::fs::read(path) else { return false };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return false };
+    value["proxies"].as_array().is_some_and(|rules| rules.len() == 1 &&
+        rules[0]["socks5ProxyEndpoint"] == format!("127.0.0.1:{}", crate::state::SOCKS_PORT))
+}
+
+/// Only stop a service we configured. Restore a pre-existing configuration
+/// when the last program goes direct, including after an interrupted session.
+pub fn stop() -> Result<(), String> {
+    let path = install_dir().join("app-config.json");
+    let backup = install_dir().join("app-config.json.before-Sideroute");
+    let resume = crate::state::dir().join("resume-proxifyre");
+    if !ours(&path) { return Ok(()); }
+    stop_service()?;
+    if backup.exists() {
+        std::fs::rename(&backup, &path).map_err(|e| e.to_string())?;
+        if resume.exists() {
+            start_service()?;
+            std::fs::remove_file(resume).map_err(|e| e.to_string())?;
+        }
+    } else {
+        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Routes exactly `apps` through the SOCKS5 server on `port` (stops redirection when empty).
 pub fn apply(apps: &[String], port: u16) -> Result<(), String> {
     if !installed() {
-        return Err("ProxiFyre is not installed (run the installer again)".into());
+        return Err(t("Run setup again to install ProxiFyre.", "ProxiFyre için kurulumu tekrar çalıştır.").into());
     }
     if apps.is_empty() {
         return stop();
@@ -108,14 +148,18 @@ pub fn apply(apps: &[String], port: u16) -> Result<(), String> {
     let path = install_dir().join("app-config.json");
     // keep a configuration that was there before Sideroute took over
     let backup = install_dir().join("app-config.json.before-Sideroute");
-    if path.exists() && !backup.exists() {
-        let ours = std::fs::read_to_string(&path).is_ok_and(|s| s.contains(&format!("127.0.0.1:{port}")));
-        if !ours {
-            std::fs::copy(&path, &backup).map_err(|e| format!("backing up {}: {e}", path.display()))?;
+    if path.exists() && !ours(&path) {
+        if backup.exists() {
+            return Err(t("ProxiFyre settings changed. Check its backup before retrying.",
+                         "ProxiFyre ayarları değişti. Tekrar denemeden önce yedeğini kontrol et.").into());
+        }
+        std::fs::copy(&path, &backup).map_err(|e| format!("{}: {e}", path.display()))?;
+        if state_name() == "running" {
+            std::fs::write(crate::state::dir().join("resume-proxifyre"), []).map_err(|e| e.to_string())?;
         }
     }
     let config = serde_json::json!({
-        "logLevel": "Info",
+        "logLevel": "Error",
         "bypassLan": true,
         "proxies": [{
             "appNames": apps,
@@ -134,12 +178,9 @@ pub fn apply(apps: &[String], port: u16) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, bytes)
         .map_err(|e| format!("{}: {e}", tmp.display()))?;
-    stop()?;
+    stop_service()?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let svc = Service::open().ok_or("ProxiFyre service not found")?;
-    if unsafe { StartServiceW(svc.1, 0, std::ptr::null()) } == 0 {
-        return Err(format!("ProxiFyre: {}", std::io::Error::last_os_error()));
-    }
+    start_service()?;
     crate::log::log(&format!("ProxiFyre: redirecting {}", apps.join(", ")));
-    if svc.wait_for(SERVICE_RUNNING) { Ok(()) } else { Err("ProxiFyre did not start (see the logs folder next to ProxiFyre.exe)".into()) }
+    Ok(())
 }
