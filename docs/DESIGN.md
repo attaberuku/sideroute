@@ -1,0 +1,57 @@
+# Sideroute interface
+
+The logo shows one path bending into a tunnel. Extend that path across the
+connection panel. The repeated arches sit on the right, leaving a quiet blue
+area for the status. Below it, a switch belongs to a single app. The reader
+can tell which apps take that path even when the tunnel is idle.
+
+## Colour and shape
+
+The mark runs from blue `#2563eb` to violet `#7c3aed`. Under white text the
+illustration starts deeper, at `#1d51cc`. Reserve the gradient for the mark
+and the connection or setup panel. Keep diagnostics on a solid surface.
+
+| Role | Light | Dark |
+|---|---|---|
+| Window / surface | `#f5f6fc` / `#ffffff` | `#131521` / `#1e2232` |
+| Text / secondary | `#161c36` / `#545f7c` | `#f4f5ff` / `#b5bdd2` |
+| Action / text on action | `#454cd8` / `#ffffff` | `#a6adff` / `#171a32` |
+| Off track / divider | `#707a94` / `#dce0ef` | `#969eb5` / `#383e55` |
+
+Use at least 4.5:1 contrast for ordinary text and 3:1 for controls and focus.
+In high contrast, replace the illustration with a solid selection colour and
+use system colours. A switch moves its thumb. The tray arch contains a dash
+when idle, an arrow while routing and an exclamation mark on trouble.
+
+## Rhythm and type
+
+Use Segoe UI on Windows and the desktop family on Linux. Set body text at
+14–15 logical pixels, section titles at 15 semibold, the name at 21 and the
+status at 25. Reserve 13–14 pixels in a monospace face for technical output. Use 24-pixel
+outer margins, 8–12 between related elements, and radii of 8 for actions,
+12 for groups and 14 for the illustration. Make the entire 52-pixel row a
+target for its 38 × 22 switch. On short screens, tighten the gaps and move
+Details into the footer. Keep both lists independently scrollable.
+
+## Interaction and language
+
+- Setup offers one primary action. Keep server codes masked and under
+  Advanced options. Explain what survives an update or removal. A failure
+  keeps the choices and offers a next step.
+- Linux setup ends in the app. With no saved apps, show one sentence above
+  Running apps. Reveal Using Sideroute after the first choice. Keep a closed
+  app's rule visible across launches.
+- Use the status for the connection and the switches for saved choices.
+  Name the provider. Distinguish connecting, connected, missing setup and
+  failure in words. Keep paths, sockets and reports behind explicit actions.
+- Use short verbs in English and Turkish. Preserve names and accents. Keep
+  the full app name available to assistive technology when the row elides.
+  Tab moves between groups, arrows move within lists, Space or Enter changes
+  a choice and Ctrl+F finds an app. Show a focus ring throughout.
+- Change state immediately. Keep focus and scroll steady through refreshes.
+  Use native menus, notifications and focus behaviour. No looping or
+  decorative animation is needed, including in reduced motion mode.
+
+The artwork and icons are original. See the [asset notices](../windows/THIRD-PARTY-NOTICES.txt).
+Regenerate the Windows images and Linux tray copies with
+`python3 windows/assets/make-icons.py` using `rsvg-convert`.

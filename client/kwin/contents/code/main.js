@@ -10,7 +10,7 @@ const turkish = readConfig("Language", "").split("_")[0] === "tr";
 registerUserActionsMenu(function (window) {
     return {
         text: turkish ? "Bu uygulama için Sideroute’u aç/kapat" : "Toggle Sideroute for this app",
-        icon: "network-vpn",
+        icon: "sideroute",
         triggered: function () { toggle(window); }
     };
 });

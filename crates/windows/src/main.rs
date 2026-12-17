@@ -54,6 +54,8 @@ mod wg;
 mod wizard;
 #[cfg(windows)]
 mod window;
+#[cfg(windows)]
+mod ui;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -87,7 +89,7 @@ fn main() -> std::process::ExitCode {
                 elevate("setup");
                 return ExitCode::SUCCESS;
             }
-            return finish(wizard::run(), true);
+            return finish(wizard::run(false), true);
         }
         "" if !admin => {
             // started from the Start menu: the scheduled task runs it elevated without a prompt
@@ -100,9 +102,10 @@ fn main() -> std::process::ExitCode {
             elevate(&format!("{cmd} {rest}"));
             return ExitCode::SUCCESS;
         }
-        "setup" if !args.iter().any(|a| a == "--quiet") => return finish(wizard::run(), true),
+        "setup" if !args.iter().any(|a| a == "--quiet") => return finish(wizard::run(false), true),
         "setup" => return finish(quiet_setup(&args).inspect_err(|e| log::log(&format!("setup: {e}"))), false),
-        "uninstall" => return finish(uninstall(args.iter().any(|a| a == "--quiet")), args.iter().all(|a| a != "--quiet")),
+        "uninstall" if !args.iter().any(|a| a == "--quiet") => return finish(wizard::run(true), true),
+        "uninstall" => return finish(setup::uninstall(args.iter().any(|a| a == "--purge")), false),
         _ if !admin => {
             eprintln!("run this from an administrator terminal");
             return ExitCode::FAILURE;
@@ -186,29 +189,4 @@ fn quiet_setup(args: &[String]) -> Result<(), String> {
         println!("{msg}");
     }
     setup::start_tray()
-}
-
-#[cfg(windows)]
-fn uninstall(quiet: bool) -> Result<(), String> {
-    use i18n::t;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_YESNO, MessageBoxW};
-    let ask = |text: &str, flags| unsafe { MessageBoxW(std::ptr::null_mut(), tray::wide(text).as_ptr(), tray::wide("Sideroute").as_ptr(), flags) };
-    if !quiet && ask(t("Remove Sideroute from this computer?", "Sideroute bu bilgisayardan kaldırılsın mı?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
-        return Ok(());
-    }
-    let purge = (quiet && std::env::args().any(|a| a == "--purge")) || !quiet
-        && ask(
-            t("Also delete the pairing and keys?\n\nChoose No to keep them, so a later installation works with the same settings.",
-              "Eşleştirme ve anahtarlar da silinsin mi?\n\nHayır dersen saklanır; sonra tekrar kurarsan aynı ayarlarla çalışır."),
-            MB_YESNO | MB_ICONQUESTION,
-        ) == IDYES;
-    setup::uninstall(purge)?;
-    if !quiet {
-        ask(
-            t("Sideroute was removed.\n\nProxiFyre and Windows Packet Filter stay installed; remove them in Settings > Apps if nothing else uses them.",
-              "Sideroute kaldırıldı.\n\nProxiFyre ve Windows Packet Filter kurulu kalır; başka bir şey kullanmıyorsa Ayarlar > Uygulamalar'dan kaldırabilirsin."),
-            MB_OK | MB_ICONINFORMATION,
-        );
-    }
-    Ok(())
 }

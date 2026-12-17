@@ -1,9 +1,9 @@
-//! Native program chooser. The hidden tray window owns the lifetime of the process.
+//! Native program chooser. Closing the window leaves the tray and tunnel running.
 use crate::{
     i18n::t,
     programs::{self, Row},
-    tray::{self, wide},
-    wizard::{font, text_of},
+    tray::{self, Health, wide},
+    ui::*,
 };
 use std::{
     cell::RefCell,
@@ -13,274 +13,680 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
     Graphics::Gdi::*,
-    System::{LibraryLoader::GetModuleHandleW, Registry::*},
     UI::{
-        Controls::{DRAWITEMSTRUCT, EM_GETRECT, ODS_SELECTED},
-        HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem},
-        Shell::{DefSubclassProc, SetWindowSubclass},
+        Controls::{
+            DRAWITEMSTRUCT, EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL, EM_SETSEL, ODS_FOCUS, ShowScrollBar,
+        },
+        Input::KeyboardAndMouse::{GetCapture, GetFocus, GetKeyState, VK_CONTROL},
         WindowsAndMessaging::*,
     },
 };
 
-const SAVED: usize = 20;
-const RUNNING: usize = 21;
-const SEARCH: usize = 22;
-const MORE: usize = 23;
-const DETAILS: usize = 27;
-const CONTENT: usize = 28;
-const TITLE1: usize = 29;
-const TITLE2: usize = 30;
-const STATUS: usize = 24;
-const EMPTY: usize = 25;
-const HINT: usize = 26;
+const HEIGHT: i32 = 640;
+const BRAND: usize = 10;
+const DETAILS: usize = 11;
+const BANNER: usize = 12;
+const WELCOME: usize = 13;
+const TITLE: usize = 14;
+const SAVED: usize = 15;
+const RUNNING: usize = 16;
+const OTHER: usize = 17;
+const SEARCH: usize = 18;
+const HINT: usize = 19;
+const MORE: usize = 20;
+const INFO: usize = 21;
+const CONTENT: usize = 22;
+const CODE: usize = 23;
+const PAIR: usize = 24;
+const SETUP: usize = 25;
+const FINISHED: u32 = WM_APP + 32;
 static BUSY: AtomicBool = AtomicBool::new(false);
 
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Page {
+    #[default]
+    Apps,
+    Details,
+    Pair,
+}
 #[derive(Default)]
 struct Window {
     hwnd: HWND,
     tray: HWND,
-    dpi: i32,
-    dark: bool,
-    bg: HBRUSH,
-    panel: HBRUSH,
-    fonts: [HFONT; 3],
+    page: Page,
     lists: [Vec<Row>; 2],
+    unpaired: bool,
 }
-thread_local! { static UI:RefCell<Window>=RefCell::new(Window::default()); }
-
-fn dark() -> bool {
-    let mut light = 1u32;
-    let mut size = 4;
-    unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(),
-            wide("AppsUseLightTheme").as_ptr(),
-            RRF_RT_REG_DWORD,
-            null_mut(),
-            (&mut light as *mut u32).cast(),
-            &mut size,
-        );
-    }
-    light == 0
-}
-fn colors(dark: bool) -> (u32, u32, u32, u32) {
-    // COLORREF uses BGR order.
-    if dark {
-        (0x302c29, 0x221f1d, 0xf7f5f3, 0xf5cea0)
-    } else {
-        (0xfaf7f5, 0xffffff, 0x33271a, 0xb95d15)
-    }
-}
-fn child(hwnd: HWND, id: usize) -> HWND {
-    unsafe { GetDlgItem(hwnd, id as i32) }
-}
-fn caption(hwnd: HWND, id: usize, text: &str) {
-    let h = child(hwnd, id);
-    if text_of(h) != text {
-        unsafe {
-            SetWindowTextW(h, wide(text).as_ptr());
-        }
-    }
+thread_local! {static UI:RefCell<Window>=RefCell::new(Window::default());}
+fn current() -> Page {
+    UI.with_borrow(|u| u.page)
 }
 
-fn refresh(hwnd: HWND) {
-    if BUSY.load(Ordering::Acquire) {
-        caption(hwnd, STATUS, t("Changing route…", "Yönlendirme değiştiriliyor…"));
-        return;
-    }
-    caption(hwnd, STATUS, &tray::status());
-    if unsafe { IsWindowVisible(child(hwnd, CONTENT)) } != 0 {
-        let content = crate::diag::details().replace('\n', "\r\n");
-        caption(hwnd, CONTENT, &content);
-        return;
-    }
-    let mut lists = programs::lists();
-    let query = text_of(child(hwnd, SEARCH)).to_lowercase();
-    lists[1].retain(|row| row.exe.to_lowercase().contains(&query) || row.label.to_lowercase().contains(&query));
-    for (i, rows) in lists.into_iter().enumerate() {
-        let h = child(hwnd, SAVED + i);
-        let empty = rows.is_empty();
-        if UI.with_borrow(|ui| ui.lists[i] == rows)
-            && unsafe { IsWindowVisible(h) != 0 } == !empty
-            && unsafe { IsWindowVisible(child(hwnd, EMPTY + i)) != 0 } == empty
-        {
-            continue;
-        }
-        unsafe {
-            SendMessageW(h, LB_RESETCONTENT, 0, 0);
-            for row in &rows {
-                SendMessageW(h, LB_ADDSTRING, 0, wide(&row.label).as_ptr() as LPARAM);
-            }
-            UI.with_borrow_mut(|ui| ui.lists[i] = rows);
-            ShowWindow(h, if empty { SW_HIDE } else { SW_SHOW });
-            ShowWindow(child(hwnd, EMPTY + i), if empty { SW_SHOW } else { SW_HIDE });
-            InvalidateRect(h, null(), 1);
-        }
-    }
-    caption(
-        hwnd,
-        HINT,
-        if query.is_empty() {
-            t("Open an app to see it here.", "Burada görmek için bir uygulama aç.")
+fn build(h: HWND) {
+    add(h, BRAND, "STATIC", "Sideroute", 0, HEADING, Some(Face::Brand));
+    button(h, DETAILS, t("Details", "Ayrıntılar"), Face::Details);
+    add(h, BANNER, "STATIC", "", 0, LARGE, Some(Face::Banner));
+    button(
+        h,
+        SETUP,
+        t("Use Cloudflare WARP", "Cloudflare WARP kullan"),
+        Face::Primary,
+    );
+    add(
+        h,
+        WELCOME,
+        "STATIC",
+        t(
+            "Turn on a switch to use the VPN for just that app.",
+            "VPN kullanmasını istediğin uygulamanın anahtarını aç.",
+        ),
+        0,
+        BODY,
+        None,
+    );
+    add(h, INFO, "STATIC", "", 0, STRONG, None);
+    add(
+        h,
+        CONTENT,
+        "EDIT",
+        "",
+        WS_TABSTOP | WS_VSCROLL | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
+        MONO,
+        Some(Face::Edit),
+    );
+    edit(h, CODE, t("Pairing code", "Eşleştirme kodu"), true);
+    button(h, PAIR, t("Pair", "Eşleştir"), Face::Primary);
+    let list = |id, name| {
+        add(
+            h,
+            id,
+            "LISTBOX",
+            name,
+            WS_TABSTOP | WS_VSCROLL | (LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_NOTIFY) as u32,
+            BODY,
+            None,
+        )
+    };
+    let active = t("Using Sideroute", "Sideroute kullananlar");
+    let running = t("Other running apps", "Çalışan diğer uygulamalar");
+    add(h, TITLE, "STATIC", active, 0, STRONG, None);
+    list(SAVED, active);
+    edit(h, SEARCH, t("Find an app…", "Uygulama ara…"), false);
+    add(h, OTHER, "STATIC", running, 0, STRONG, None);
+    list(RUNNING, running);
+    add(h, HINT, "STATIC", "", 1, BODY, None); // SS_CENTER
+    button(h, MORE, t("Advanced options", "Gelişmiş seçenekler"), Face::Options);
+}
+
+struct Layout {
+    short: bool,
+    compact: bool,
+    banner: i32,
+    band: i32,
+    row: i32,
+    start: i32,
+    count: i32,
+    running: i32,
+    bottom: i32,
+    search: i32,
+    unpaired: bool,
+}
+impl Layout {
+    fn new(ui: &Style) -> Self {
+        let compact = ui.height < 510;
+        let short = ui.height < 395;
+        let row = if short {
+            42
+        } else if compact {
+            46
         } else {
-            t("No matching apps", "Eşleşen uygulama yok")
+            52
+        };
+        let banner = if short {
+            6
+        } else if compact {
+            51
+        } else {
+            66
+        };
+        let band = if short {
+            64
+        } else if compact {
+            86
+        } else {
+            104
+        };
+        let start = banner + band + if compact { 6 } else { 14 };
+        let bottom = ui.height - if compact { 43 } else { 54 };
+        let search = if compact { 34 } else { 42 };
+        let (n, unpaired) = UI.with_borrow(|u| (u.lists[0].len() as i32, u.unpaired));
+        let count = n.min(((bottom - start - search - 90) / row - 1).clamp(1, 3));
+        let saved = if count > 0 {
+            count * row + if compact { 40 } else { 54 }
+        } else {
+            if compact { 28 } else { 40 }
+        };
+        let running = start + saved + if compact { 26 } else { 30 };
+        Self {
+            short,
+            compact,
+            banner,
+            band,
+            row,
+            start,
+            count,
+            running,
+            bottom,
+            search,
+            unpaired,
+        }
+    }
+}
+
+fn layout(h: HWND) {
+    let ui = style();
+    let l = Layout::new(&ui);
+    let page = current();
+    let apps = page == Page::Apps;
+    let saved = l.count != 0;
+    caption(
+        h,
+        OTHER,
+        if saved {
+            t("Other running apps", "Çalışan diğer uygulamalar")
+        } else {
+            t("Running apps", "Çalışan uygulamalar")
+        },
+    );
+    let running = UI.with_borrow(|u| !u.lists[1].is_empty());
+    let at = |id, y, height| ui.place(h, id, M, y, INNER, height);
+    let top = if l.compact { 8 } else { 16 };
+    ui.place(h, BRAND, M, top, 280, 34);
+    let back = if l.short { l.bottom } else { top };
+    ui.place(h, DETAILS, WIDTH - M - 118, back, 118, 35);
+    at(BANNER, l.banner, l.band);
+    at(WELCOME, l.start + 3, 24);
+    ui.place(h, SETUP, M, l.start, 246, if l.compact { 28 } else { 36 });
+    at(TITLE, l.start, 22);
+    ui.place(
+        h,
+        SAVED,
+        M + 4,
+        l.start + if l.compact { 29 } else { 34 },
+        INNER - 8,
+        l.count * l.row,
+    );
+    at(OTHER, l.running - if l.compact { 26 } else { 30 }, 22);
+    ui.place(h, SEARCH, M + 40, l.running + (l.search - 22) / 2, INNER - 54, 22);
+    let y = l.running + l.search;
+    let avail = l.bottom - y - if l.compact { 10 } else { 17 };
+    // Fit complete rows to short work areas, including fractional DPI.
+    let slots = ((avail + 6) / l.row).max(1);
+    let item_height = (ui.s(avail) / slots).min(ui.s(l.row + 4));
+    for id in [SAVED, RUNNING] {
+        let px = if id == SAVED {
+            ui.s(l.count * l.row) / l.count.max(1)
+        } else {
+            item_height
+        };
+        unsafe {
+            SendMessageW(child(h, id), LB_SETITEMHEIGHT, 0, px.max(1) as _);
+        }
+    }
+    ui.place(h, RUNNING, M + 4, y + 1, INNER - 8, avail.max(1));
+    ui.place(h, HINT, M + 8, y + ((avail - 22) / 2).max(1), INNER - 16, 23);
+    ui.place(h, MORE, M - 5, l.bottom, 212, 35);
+    at(INFO, l.start, 26);
+    ui.place(
+        h,
+        CONTENT,
+        M + 12,
+        l.start + 42,
+        INNER - 24,
+        (l.bottom - l.start - 62).max(30),
+    );
+    crate::ui::show(h, CODE + 100, page == Page::Pair);
+    crate::ui::show(h, SEARCH + 100, apps);
+    ui.place(h, CODE, M + 12, l.start + 43, INNER - 24, 22);
+    ui.place(h, PAIR, WIDTH - M - 116, l.start + 88, 116, 36);
+    for id in [SAVED, RUNNING] {
+        let list = child(h, id);
+        unsafe {
+            let rows = SendMessageW(list, LB_GETCOUNT, 0, 0);
+            let height = SendMessageW(list, LB_GETITEMHEIGHT, 0, 0);
+            ShowScrollBar(list, SB_VERT, (rows * height > client(list).bottom as isize) as i32);
+            RedrawWindow(list, null(), null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+        }
+    }
+    for (id, on) in [
+        (BRAND, !l.short),
+        (DETAILS, true),
+        (BANNER, true),
+        (SETUP, apps && l.unpaired && !saved),
+        (WELCOME, apps && !saved && !l.unpaired),
+        (TITLE, apps && saved),
+        (SAVED, apps && saved),
+        (OTHER, apps),
+        (SEARCH, apps),
+        (RUNNING, apps && running),
+        (HINT, apps && !running),
+        (INFO, !apps),
+        (CONTENT, page == Page::Details),
+        (CODE, page == Page::Pair),
+        (PAIR, page == Page::Pair),
+        (MORE, page != Page::Pair),
+    ] {
+        crate::ui::show(h, id, on);
+    }
+    unsafe {
+        InvalidateRect(h, null(), 0);
+    }
+}
+
+fn switch(h: HWND, page: Page) {
+    UI.with_borrow_mut(|u| u.page = page);
+    caption(
+        h,
+        DETAILS,
+        if page == Page::Apps {
+            t("Details", "Ayrıntılar")
+        } else {
+            t("Back", "Geri")
+        },
+    );
+    caption(
+        h,
+        INFO,
+        if page == Page::Pair {
+            t(
+                "Paste the pairing code from your server.",
+                "Sunucundan aldığın eşleştirme kodunu yapıştır.",
+            )
+        } else {
+            t("Processes and live connections", "Süreçler ve canlı bağlantılar")
+        },
+    );
+    caption(h, CODE, "");
+    layout(h);
+    refresh(h);
+    focus(
+        h,
+        match page {
+            Page::Apps => SEARCH,
+            Page::Pair => CODE,
+            Page::Details => CONTENT,
         },
     );
 }
 
-fn activate(hwnd: HWND, id: usize) {
-    let h = child(hwnd, id);
-    let index = unsafe { SendMessageW(h, LB_GETCURSEL, 0, 0) } as usize;
-    let Some(exe) = UI.with_borrow(|ui| ui.lists[id - SAVED].get(index).map(|r| r.exe.clone())) else {
-        return;
+fn paint(h: HWND, dc: HDC) {
+    let ui = style();
+    let l = Layout::new(&ui);
+    let c = ui.c;
+    let s = |v| ui.s(v);
+    let focused = unsafe { GetFocus() };
+    fill(dc, client(h), c.bg);
+    match current() {
+        Page::Apps => {
+            if l.count > 0 {
+                ui.card(
+                    dc,
+                    ui.box_at(M, l.start + if l.compact { 25 } else { 30 }, INNER, l.count * l.row + 8),
+                    false,
+                );
+            }
+            let bottom = l.bottom - if l.compact { 5 } else { 12 };
+            ui.card(
+                dc,
+                ui.box_at(M, l.running, INNER, bottom - l.running),
+                focused == child(h, SEARCH),
+            );
+            let y = l.running + l.search;
+            fill(dc, ui.box_at(M + 3, y, INNER - 6, 1), c.line);
+            let x = M + 13;
+            let y = l.running + l.search / 2 - 8;
+            round(dc, ui.box_at(x, y, 13, 13), s(7), c.muted);
+            round(dc, ui.box_at(x + 2, y + 2, 9, 9), s(5), c.panel);
+            for i in 0..6 {
+                round(dc, ui.box_at(x + 10 + i, y + 10 + i, 2, 2), s(1), c.muted);
+            }
+        }
+        Page::Details => ui.card(
+            dc,
+            ui.box_at(M, l.start + 30, INNER, l.bottom - l.start - 38),
+            focused == child(h, CONTENT),
+        ),
+        Page::Pair => ui.card(dc, ui.box_at(M, l.start + 32, INNER, 44), focused == child(h, CODE)),
+    }
+    if !l.short && current() == Page::Apps {
+        let key = ui.box_at(WIDTH - M - 102, l.bottom + 4, 102, 27);
+        round(dc, key, s(6), c.line);
+        round(dc, inset(key, s(1)), s(5), c.bg);
+        label(dc, key, ui.fonts[SMALL], c.muted, "Ctrl + Alt + V", DT_CENTER);
+    }
+}
+
+fn update_details(h: HWND) {
+    let content = child(h, CONTENT);
+    let mut begin = 0u32;
+    let mut end = 0u32;
+    unsafe {
+        SendMessageW(
+            content,
+            EM_GETSEL,
+            (&mut begin as *mut u32) as _,
+            (&mut end as *mut u32) as _,
+        );
+        if begin != end {
+            return;
+        }
+        let text = crate::diag::details().replace('\n', "\r\n");
+        if text_of(content) == text {
+            return;
+        }
+        let top = SendMessageW(content, EM_GETFIRSTVISIBLELINE, 0, 0);
+        SendMessageW(content, WM_SETREDRAW, 0, 0);
+        caption(h, CONTENT, &text);
+        SendMessageW(content, EM_SETSEL, begin as _, end as _);
+        let diff = top - SendMessageW(content, EM_GETFIRSTVISIBLELINE, 0, 0);
+        SendMessageW(content, EM_LINESCROLL, 0, diff);
+        SendMessageW(content, WM_SETREDRAW, 1, 0);
+        InvalidateRect(content, null(), 1);
+    }
+}
+
+fn update_list(h: HWND, i: usize, rows: Vec<Row>) -> bool {
+    if UI.with_borrow(|u| u.lists[i] == rows) {
+        return false;
+    }
+    let list = child(h, SAVED + i);
+    let send = |msg, wp, lp| unsafe { SendMessageW(list, msg, wp, lp) };
+    let top = send(LB_GETTOPINDEX, 0, 0) as usize;
+    let selected = send(LB_GETCURSEL, 0, 0) as usize;
+    let anchor = |index: usize| {
+        UI.with_borrow(|u| {
+            u.lists[i]
+                .get(index)
+                .and_then(|old| rows.iter().position(|r| r.exe == old.exe))
+        })
+        .unwrap_or(index.min(rows.len().saturating_sub(1)))
     };
+    let first = if top == 0 { 0 } else { anchor(top) };
+    let restore = anchor(selected);
+    let changed = UI.with_borrow(|u| u.lists[i].len() != rows.len());
+    if rows.is_empty() && unsafe { GetFocus() == list } {
+        focus(h, SEARCH);
+    }
+    // WM_SETREDRAW also alters WS_VISIBLE. Only suppress painting on a visible list.
+    let visible = unsafe { IsWindowVisible(list) != 0 };
+    if visible {
+        send(WM_SETREDRAW, 0, 0);
+    }
+    send(LB_RESETCONTENT, 0, 0);
+    let state = if i == 0 { t("On", "Açık") } else { t("Off", "Kapalı") };
+    for row in &rows {
+        let accessible = wide(&format!("{} · {state}", row.label));
+        send(LB_ADDSTRING, 0, accessible.as_ptr() as _);
+    }
+    UI.with_borrow_mut(|u| u.lists[i] = rows);
+    if selected != usize::MAX {
+        send(LB_SETCURSEL, restore, 0);
+    }
+    send(LB_SETTOPINDEX, first, 0);
+    if visible {
+        send(WM_SETREDRAW, 1, 0);
+    }
+    unsafe {
+        InvalidateRect(list, null(), 1);
+    }
+    changed
+}
+
+fn refresh(h: HWND) {
+    if BUSY.load(Ordering::Acquire) {
+        caption(
+            h,
+            BANNER,
+            t(
+                "Working…\nUpdating your connection",
+                "İşlem sürüyor…\nBağlantın güncelleniyor",
+            ),
+        );
+        return;
+    }
+    let health = tray::health();
+    let provider = if crate::state::load_warp().is_some() {
+        "Cloudflare WARP"
+    } else {
+        t("My server", "Sunucum")
+    };
+    let (title, sub) = match health {
+        Health::Connected => (t("Connected", "Bağlı"), provider),
+        Health::Connecting => (t("Connecting…", "Bağlanıyor…"), provider),
+        Health::NotPaired => (
+            t("Set up a connection", "Bağlantı kur"),
+            t("Choose WARP or your own server.", "WARP veya kendi sunucunu seç."),
+        ),
+        Health::NoAnswer => (
+            t("No response", "Yanıt yok"),
+            t("Retrying automatically…", "Otomatik tekrar deneniyor…"),
+        ),
+        Health::Error => (
+            t("Routing problem", "Bağlantı sorunu"),
+            t("Open the troubleshooting report.", "Sorun giderme raporunu aç."),
+        ),
+    };
+    caption(h, BANNER, &format!("{title}\n{sub}"));
+    match current() {
+        Page::Details => return update_details(h),
+        Page::Pair => return,
+        Page::Apps => {}
+    }
+    if !unsafe { GetCapture() }.is_null() {
+        return;
+    }
+    let mut changed = UI.with_borrow_mut(|u| {
+        let old = u.unpaired;
+        u.unpaired = health == Health::NotPaired;
+        old != u.unpaired
+    });
+    let mut lists = programs::lists();
+    let fold = |s: &str| s.to_lowercase().replace("i\u{307}", "i");
+    let query = fold(&text_of(child(h, SEARCH)));
+    lists[1].retain(|row| fold(&row.exe).contains(&query) || fold(&row.label).contains(&query));
+    lists[1].sort_by_cached_key(|r| fold(&r.label));
+    for (i, rows) in lists.into_iter().enumerate() {
+        changed |= update_list(h, i, rows);
+    }
+    caption(
+        h,
+        HINT,
+        if query.is_empty() {
+            t("Open an app to see it here.", "Açtığın uygulamalar burada görünür.")
+        } else {
+            t("No matches. Try another name.", "Sonuç yok. Başka bir ad dene.")
+        },
+    );
+    if changed {
+        layout(h);
+    }
+}
+
+fn apply(h: HWND, action: impl FnOnce() + Send + 'static) {
     if BUSY.swap(true, Ordering::AcqRel) {
         return;
     }
-    refresh(hwnd);
+    refresh(h);
+    let handle = h as usize;
     std::thread::spawn(move || {
-        tray::toggle(exe);
+        action();
         BUSY.store(false, Ordering::Release);
+        unsafe {
+            PostMessageW(handle as HWND, FINISHED, 0, 0);
+        }
     });
+}
+fn activate(h: HWND, id: usize) {
+    // A newly focused list has a caret even before its first selection.
+    let index = unsafe { SendMessageW(child(h, id), LB_GETCARETINDEX, 0, 0) } as usize;
+    if let Some(exe) = UI.with_borrow(|u| u.lists[id - SAVED].get(index).map(|r| r.exe.clone())) {
+        apply(h, move || tray::toggle(exe));
+        if id == RUNNING {
+            caption(h, SEARCH, "");
+        }
+    }
 }
 
 fn draw(d: &DRAWITEMSTRUCT) {
     if d.itemID == u32::MAX || !(SAVED..=RUNNING).contains(&(d.CtlID as usize)) {
         return;
     }
-    UI.with_borrow(|ui| unsafe {
-        let on = d.CtlID as usize == SAVED;
-        let Some(row) = ui.lists[(!on) as usize].get(d.itemID as usize) else {
-            return;
-        };
-        let s = |v: i32| v * ui.dpi / 96;
-        let dc = d.hDC;
-        let mut r = d.rcItem;
-        let (_, panel, fg, accent) = colors(ui.dark);
-        let selected = d.itemState & ODS_SELECTED != 0;
-        let bg = if selected {
-            if ui.dark { 0x554130 } else { 0xfcebdc }
-        } else {
-            panel
-        };
-        SetDCBrushColor(dc, bg);
-        FillRect(dc, &r, GetStockObject(DC_BRUSH));
-        SetBkMode(dc, TRANSPARENT as i32);
-        if !row.icon.is_null() {
-            DrawIconEx(
-                dc,
-                r.left + s(10),
-                r.top + s(9),
-                row.icon,
-                s(24),
-                s(24),
-                0,
-                null_mut(),
-                DI_NORMAL,
-            );
+    let ui = style();
+    let on = d.CtlID as usize == SAVED;
+    let Some(row) = UI.with_borrow(|u| u.lists[(!on) as usize].get(d.itemID as usize).cloned()) else {
+        return;
+    };
+    let r = d.rcItem;
+    let c = ui.c;
+    let s = |v| ui.s(v);
+    buffer(d.hDC, r, |dc| {
+        let focused = d.itemState & ODS_FOCUS != 0;
+        let bg = if focused { c.hover } else { c.panel };
+        fill(dc, r, c.panel);
+        if focused {
+            round(dc, r, s(8), c.accent);
+            round(dc, inset(r, s(2)), s(6), bg);
+        } else if d.itemID != 0 {
+            fill(dc, rect(r.left + s(54), r.top, r.right - s(68), s(1)), c.line);
         }
-        let old = SelectObject(dc, ui.fonts[1]);
-        SetTextColor(dc, if on { accent } else { fg });
-        let mut action = r;
-        action.left = r.right - s(80);
-        let label = if on {
-            t("●  On", "●  Açık")
+        let cy = (r.top + r.bottom) / 2;
+        if !row.icon.is_null() {
+            unsafe {
+                DrawIconEx(
+                    dc,
+                    r.left + s(13),
+                    cy - s(14),
+                    row.icon,
+                    s(28),
+                    s(28),
+                    0,
+                    null_mut(),
+                    DI_NORMAL,
+                );
+            }
         } else {
-            t("○  Off", "○  Kapalı")
-        };
-        DrawTextW(
+            let tile = rect(r.left + s(15), cy - s(10), s(23), s(20));
+            round(dc, tile, s(4), c.muted);
+            round(dc, inset(tile, s(2)), s(3), bg);
+            fill(dc, rect(tile.left, tile.top + s(6), s(23), s(2)), c.muted);
+        }
+        label(
             dc,
-            wide(label).as_ptr(),
-            -1,
-            &mut action,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            RECT {
+                left: r.left + s(54),
+                right: r.right - s(68),
+                ..r
+            },
+            ui.fonts[BODY],
+            c.text,
+            &row.label,
+            DT_LEFT,
         );
-        SetTextColor(dc, fg);
-        SelectObject(dc, ui.fonts[0]);
-        r.left += s(44);
-        r.right -= s(82);
-        let flags = DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
-        DrawTextW(dc, wide(&row.label).as_ptr(), -1, &mut r, flags);
-        SelectObject(dc, old);
+        let x = r.right - s(52);
+        round(
+            dc,
+            rect(x, cy - s(11), s(38), s(22)),
+            s(11),
+            if on { c.accent } else { c.track },
+        );
+        round(
+            dc,
+            rect(x + s(if on { 19 } else { 3 }), cy - s(8), s(16), s(16)),
+            s(8),
+            if on { c.ink } else { c.panel },
+        );
     });
 }
 
-// The system cue banner ignores WM_CTLCOLOREDIT and is too dim on the dark panel.
-unsafe extern "system" fn dark_search(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
-    unsafe {
-        let result = DefSubclassProc(hwnd, msg, wp, lp);
-        if msg == WM_PAINT && GetWindowTextLengthW(hwnd) == 0 {
-            let mut rect = RECT::default();
-            SendMessageW(hwnd, EM_GETRECT, 0, (&mut rect as *mut RECT) as _);
-            let dc = GetDC(hwnd);
-            let old = SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as _);
-            SetBkMode(dc, TRANSPARENT as _);
-            SetTextColor(dc, 0xcac4be);
-            DrawTextW(
-                dc,
-                wide(t("Find an app…", "Uygulama ara…")).as_ptr(),
-                -1,
-                &mut rect,
-                DT_LEFT | DT_SINGLELINE | DT_NOPREFIX,
-            );
-            SelectObject(dc, old);
-            ReleaseDC(hwnd, dc);
+fn command(h: HWND, id: usize) {
+    match id {
+        DETAILS => switch(
+            h,
+            if current() == Page::Apps {
+                Page::Details
+            } else {
+                Page::Apps
+            },
+        ),
+        MORE => tray::show_menu(UI.with_borrow(|u| u.tray), Some(child(h, MORE))),
+        SETUP => apply(h, || tray::pair("warp".into())),
+        PAIR => {
+            let code = text_of(child(h, CODE)).trim().to_owned();
+            if code.parse::<sideroute_proto::PairingCode>().is_err() {
+                caption(
+                    h,
+                    INFO,
+                    t(
+                        "Paste the complete code, including the sr1: prefix.",
+                        "sr1: ile başlayan kodun tamamını yapıştır.",
+                    ),
+                );
+                focus(h, CODE);
+                unsafe {
+                    SendMessageW(child(h, CODE), EM_SETSEL, 0, -1);
+                }
+            } else {
+                switch(h, Page::Apps);
+                apply(h, move || tray::pair(code));
+            }
         }
-        result
+        1 => {
+            let focused = unsafe { GetDlgCtrlID(GetFocus()) } as usize;
+            if focused == CODE {
+                command(h, PAIR);
+            } else if matches!(focused, DETAILS | MORE | SETUP | PAIR) {
+                command(h, focused);
+            }
+        }
+        2 if current() != Page::Apps => switch(h, Page::Apps),
+        2 if !text_of(child(h, SEARCH)).is_empty() => caption(h, SEARCH, ""),
+        2 => unsafe {
+            PostMessageW(h, WM_CLOSE, 0, 0);
+        },
+        _ => {}
     }
 }
 
-unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CLOSE => {
-            if unsafe { IsWindowVisible(child(hwnd, CONTENT)) } != 0 {
-                unsafe {
-                    SendMessageW(hwnd, WM_COMMAND, DETAILS, 0);
-                }
-            }
             unsafe {
-                ShowWindow(hwnd, SW_HIDE);
-                KillTimer(hwnd, 1);
+                DestroyWindow(h);
             }
             0
         }
-        WM_TIMER => {
-            refresh(hwnd);
+        WM_NCDESTROY => {
+            release();
+            unsafe { DefWindowProcW(h, msg, wp, lp) }
+        }
+        WM_DESTROY => {
+            UI.with_borrow_mut(|u| *u = Window::default());
+            0
+        }
+        WM_TIMER | FINISHED => {
+            refresh(h);
             0
         }
         WM_COMMAND => {
             let id = wp & 0xffff;
             match (id, (wp >> 16) as u32) {
-                (DETAILS, 0) => unsafe {
-                    let open = IsWindowVisible(child(hwnd, CONTENT)) == 0;
-                    for id in [SAVED, RUNNING, EMPTY, HINT, SEARCH, TITLE1, TITLE2] {
-                        ShowWindow(child(hwnd, id), if open { SW_HIDE } else { SW_SHOW });
-                    }
-                    for id in [CONTENT, MORE] {
-                        ShowWindow(child(hwnd, id), if open { SW_SHOW } else { SW_HIDE });
-                    }
-                    caption(
-                        hwnd,
-                        DETAILS,
-                        if open {
-                            t("Back", "Geri")
-                        } else {
-                            t("Details", "Ayrıntılar")
-                        },
-                    );
-                    refresh(hwnd);
-                },
-                (MORE, 0) => tray::show_menu(UI.with_borrow(|ui| ui.tray), true),
                 (SEARCH, EN_CHANGE) => {
                     unsafe {
-                        InvalidateRect(child(hwnd, SEARCH), null(), 1);
+                        InvalidateRect(child(h, SEARCH), null(), 1);
                     }
-                    refresh(hwnd);
+                    refresh(h);
                 }
-                (2, 0) => unsafe {
-                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
-                },
+                (_, 0) => command(h, id),
                 _ => {}
             }
             0
@@ -289,258 +695,105 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             draw(unsafe { &*(lp as *const DRAWITEMSTRUCT) });
             1
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => UI.with_borrow(|ui| {
-            let (bg, panel, fg, _) = colors(ui.dark);
-            let normal = msg == WM_CTLCOLORSTATIC;
-            unsafe {
-                SetTextColor(wp as _, fg);
-                SetBkColor(wp as _, if normal { bg } else { panel });
-            }
-            (if normal { ui.bg } else { ui.panel }) as LRESULT
-        }),
-        WM_ERASEBKGND => {
-            let mut r = RECT::default();
-            unsafe {
-                GetClientRect(hwnd, &mut r);
-                FillRect(wp as _, &r, UI.with_borrow(|ui| ui.bg));
-            }
-            1
+        WM_CTLCOLORSTATIC if unsafe { GetDlgCtrlID(lp as HWND) } == HINT as i32 => {
+            style().control_color(WM_CTLCOLOREDIT, wp, lp)
         }
-        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => style().control_color(msg, wp, lp),
+        WM_ERASEBKGND => 1,
+        WM_PAINT => unsafe {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(h, &mut ps);
+            buffer(dc, client(h), |dc| paint(h, dc));
+            EndPaint(h, &ps);
+            0
+        },
+        WM_DPICHANGED | WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE if !child(h, BRAND).is_null() => {
+            let r = (msg == WM_DPICHANGED).then(|| unsafe { *(lp as *const RECT) });
+            configure(h, if r.is_some() { (wp & 0xffff) as _ } else { style().dpi }, HEIGHT, r);
+            layout(h);
+            0
+        }
+        _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
     }
 }
 
-// Let the list box handle keyboard navigation. Only an explicit click,
-// Enter or Space changes routing.
+// Selection alone (including arrow keys) never changes a route.
 pub fn dialog(msg: &MSG) -> bool {
-    let hwnd = UI.with_borrow(|ui| ui.hwnd);
-    if hwnd.is_null() || unsafe { IsWindowVisible(hwnd) } == 0 {
+    let h = UI.with_borrow(|u| u.hwnd);
+    if h.is_null() || unsafe { IsWindowVisible(h) } == 0 {
         return false;
     }
+    if msg.message == WM_KEYDOWN && msg.wParam == 27 {
+        command(h, 2);
+        return true;
+    }
+    if msg.message == WM_KEYDOWN && msg.wParam == b'F' as usize && unsafe { GetKeyState(VK_CONTROL as _) } < 0 {
+        if current() != Page::Apps {
+            switch(h, Page::Apps);
+        }
+        focus(h, SEARCH);
+        unsafe {
+            SendMessageW(child(h, SEARCH), EM_SETSEL, 0, -1);
+        }
+        return true;
+    }
     for id in [SAVED, RUNNING] {
-        if msg.hwnd == child(hwnd, id) {
+        if msg.hwnd == child(h, id) {
             if msg.message == WM_KEYDOWN && matches!(msg.wParam, 13 | 32) {
-                activate(hwnd, id);
+                if msg.lParam & (1 << 30) == 0 {
+                    activate(h, id);
+                }
                 return true;
             }
             if msg.message == WM_LBUTTONUP {
                 let hit = unsafe { SendMessageW(msg.hwnd, LB_ITEMFROMPOINT, 0, msg.lParam) };
+                let mut item = RECT::default();
                 unsafe {
                     DispatchMessageW(msg);
                 }
-                if hit >> 16 == 0 && hit == unsafe { SendMessageW(msg.hwnd, LB_GETCURSEL, 0, 0) } {
-                    activate(hwnd, id);
+                let y = (msg.lParam >> 16) as i16 as i32;
+                if hit >> 16 == 0
+                    && hit == unsafe { SendMessageW(msg.hwnd, LB_GETCURSEL, 0, 0) }
+                    && unsafe { SendMessageW(msg.hwnd, LB_GETITEMRECT, hit as _, (&mut item as *mut RECT) as _) } != -1
+                    && (item.top..item.bottom).contains(&y)
+                {
+                    activate(h, id);
                 }
                 return true;
             }
         }
     }
-    unsafe { IsDialogMessageW(hwnd, msg) != 0 }
-}
-
-fn create(tray: HWND) -> HWND {
-    unsafe {
-        let inst = GetModuleHandleW(null());
-        let class = wide("SideroutePrograms");
-        let icon = LoadIconW(inst, 1 as _);
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(proc),
-            hInstance: inst,
-            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hIcon: icon,
-            lpszClassName: class.as_ptr(),
-            ..Default::default()
-        };
-        RegisterClassW(&wc);
-        let dpi = GetDpiForSystem() as i32;
-        let s = |v: i32| v * dpi / 96;
-        let mut work = RECT::default();
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0);
-        let height = ((work.bottom - work.top) * 96 / dpi - 54).clamp(400, 600);
-        let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let mut r = RECT {
-            left: 0,
-            top: 0,
-            right: s(494),
-            bottom: s(height),
-        };
-        AdjustWindowRectExForDpi(&mut r, style, 0, WS_EX_CONTROLPARENT, dpi as u32);
-        let (w, h) = (r.right - r.left, r.bottom - r.top);
-        let hwnd = CreateWindowExW(
-            WS_EX_CONTROLPARENT,
-            class.as_ptr(),
-            wide("Sideroute").as_ptr(),
-            style,
-            (work.left + work.right - w) / 2,
-            (work.top + work.bottom - h) / 2,
-            w,
-            h,
-            null_mut(),
-            null_mut(),
-            inst,
-            null(),
-        );
-        if hwnd.is_null() {
-            return hwnd;
-        }
-        let dark = dark();
-        let (bg, panel, _, _) = colors(dark);
-        let fonts = [font(11, 400, dpi), font(10, 600, dpi), font(18, 600, dpi)];
-        UI.with_borrow_mut(|ui| {
-            *ui = Window {
-                hwnd,
-                tray,
-                dpi,
-                dark,
-                bg: CreateSolidBrush(bg),
-                panel: CreateSolidBrush(panel),
-                fonts,
-                ..Default::default()
-            }
-        });
-        let add = |class: &str, text: &str, id: usize, x, y, width, height, flags: u32, f: usize| {
-            let h = CreateWindowExW(
-                0,
-                wide(class).as_ptr(),
-                wide(text).as_ptr(),
-                WS_VISIBLE | WS_CHILD | flags,
-                s(x),
-                s(y),
-                s(width),
-                s(height),
-                hwnd,
-                id as _,
-                inst,
-                null(),
-            );
-            SendMessageW(h, WM_SETFONT, fonts[f] as _, 1);
-            h
-        };
-        let logo = add("STATIC", "", 0, 20, 20, 36, 36, 3, 0);
-        SendMessageW(logo, STM_SETICON, icon as _, 0);
-        add("STATIC", "Sideroute", 0, 68, 10, 290, 32, 0, 2);
-        add("STATIC", "", STATUS, 68, 47, 305, 24, 0, 1);
-        add(
-            "BUTTON",
-            t("Details", "Ayrıntılar"),
-            DETAILS,
-            375,
-            16,
-            99,
-            32,
-            WS_TABSTOP,
-            1,
-        );
-        ShowWindow(
-            add("BUTTON", t("More ▾", "Diğer ▾"), MORE, 20, 76, 155, 32, WS_TABSTOP, 1),
-            SW_HIDE,
-        );
-        ShowWindow(
-            add(
-                "EDIT",
-                "",
-                CONTENT,
-                20,
-                118,
-                454,
-                height - 136,
-                WS_TABSTOP | WS_VSCROLL | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
-                1,
-            ),
-            SW_HIDE,
-        );
-        add(
-            "STATIC",
-            t("Using Sideroute", "Sideroute kullananlar"),
-            TITLE1,
-            20,
-            78,
-            454,
-            23,
-            0,
-            1,
-        );
-        let split = if height < 490 { 84 } else { 126 };
-        let y = 104 + split;
-        add(
-            "STATIC",
-            t("Other running apps", "Çalışan diğer uygulamalar"),
-            TITLE2,
-            20,
-            y + 16,
-            454,
-            22,
-            0,
-            1,
-        );
-        let search = add(
-            "EDIT",
-            "",
-            SEARCH,
-            20,
-            y + 43,
-            454,
-            30,
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
-            0,
-        );
-        if !dark || SetWindowSubclass(search, Some(dark_search), 1, 0) == 0 {
-            SendMessageW(
-                search,
-                0x1501,
-                1,
-                wide(t("Find an app…", "Uygulama ara…")).as_ptr() as _,
-            );
-        }
-        for (id, top, ht) in [(SAVED, 104, split), (RUNNING, y + 82, height - y - 100)] {
-            add(
-                "STATIC",
-                if id == SAVED {
-                    t(
-                        "Choose an app below to use Sideroute.",
-                        "Sideroute ile bağlanmak için aşağıdan bir uygulama seç.",
-                    )
-                } else {
-                    ""
-                },
-                EMPTY + id - SAVED,
-                25,
-                top + 12,
-                445,
-                48,
-                0,
-                0,
-            );
-            let list = add(
-                "LISTBOX",
-                "",
-                id,
-                20,
-                top,
-                454,
-                ht,
-                WS_TABSTOP | WS_VSCROLL | (LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT) as u32,
-                0,
-            );
-            SendMessageW(list, LB_SETITEMHEIGHT, 0, s(42) as _);
-        }
-        hwnd
-    }
+    unsafe { IsDialogMessageW(h, msg) != 0 }
 }
 
 pub fn show(tray: HWND) {
-    let mut hwnd = UI.with_borrow(|ui| ui.hwnd);
-    if hwnd.is_null() {
-        hwnd = create(tray);
+    let mut h = UI.with_borrow(|u| u.hwnd);
+    if h.is_null() {
+        h = match create("SideroutePrograms", "Sideroute", Some(proc), HEIGHT) {
+            Ok(h) => h,
+            Err(e) => {
+                tray::notify("Sideroute", &e, true);
+                return;
+            }
+        };
+        UI.with_borrow_mut(|u| {
+            u.hwnd = h;
+            u.tray = tray;
+        });
+        build(h);
+        layout(h);
     }
-    if hwnd.is_null() {
-        tray::notify("Sideroute", t("Cannot open window", "Pencere açılamadı"), true);
-        return;
-    }
+    refresh(h);
     unsafe {
-        ShowWindow(hwnd, SW_RESTORE);
-        SetForegroundWindow(hwnd);
-        SetTimer(hwnd, 1, 1000, None);
+        ShowWindow(h, SW_RESTORE);
+        SetForegroundWindow(h);
+        SetTimer(h, 1, 1000, None);
     }
-    refresh(hwnd);
+}
+pub fn pair(tray: HWND) {
+    show(tray);
+    let h = UI.with_borrow(|u| u.hwnd);
+    if !h.is_null() {
+        switch(h, Page::Pair);
+    }
 }

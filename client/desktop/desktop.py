@@ -1,17 +1,23 @@
 """Unprivileged Qt frontend. All process selection and routing policy lives in Rust."""
 import configparser
+import json
 import os
 import shlex
-import json
 import sys
+from collections import Counter
 from pathlib import Path
-from PyQt6.QtCore import QLocale, QSettings, QSize, QProcess, QTimer, Qt, pyqtSlot
+
+from PyQt6.QtCore import QLocale, QPointF, QProcess, QRectF, QSettings, QSize, Qt, QTimer, pyqtSlot
 from PyQt6.QtDBus import QDBusConnection, QDBusMessage
-from PyQt6.QtGui import QColor, QIcon, QPalette
+from PyQt6.QtGui import (
+    QColor, QFontDatabase, QIcon, QKeySequence, QPainter, QPainterPath, QPalette, QPen,
+    QPixmap, QShortcut, QSyntaxHighlighter, QTextCharFormat,
+)
+from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
-    QApplication, QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
-    QPushButton, QStyle, QSystemTrayIcon, QVBoxLayout, QWidget,
+    QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMenu, QMessageBox, QPlainTextEdit, QPushButton, QStyle, QStyledItemDelegate, QSystemTrayIcon,
+    QVBoxLayout, QWidget,
 )
 
 CLI = "/usr/local/bin/sideroute"
@@ -25,7 +31,6 @@ def t(en, tr):
 DETAILS = t("Details", "Ayrıntılar")
 ADVANCED = t("Advanced options", "Gelişmiş seçenekler")
 ROUTE = t("Other running apps", "Çalışan diğer uygulamalar")
-EMPTY = t("Choose an app below to use Sideroute.", "Sideroute ile bağlanacak uygulamayı aşağıdan seçin.")
 REMOVE = t("Using Sideroute", "Sideroute kullananlar")
 PAIR = t("Pair with my server", "Sunucumla eşleştir")
 WARP = t("Use Cloudflare WARP", "Cloudflare WARP kullan")
@@ -36,13 +41,14 @@ QUIT = t("Quit (apps connect directly)", "Çık (uygulamalar doğrudan bağlanı
 
 def desktop_palette(app):
     """Qt 6 without a matching platform theme (notably Plasma 5) defaults to light."""
-    if app.palette().window().color().lightness() < 128:
-        return
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")
-    dark = False
+    dark = app.palette().window().color().lightness() < 128
     if "KDE" in desktop:
         config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "kdeglobals"
         colors = QSettings(str(config), QSettings.Format.IniFormat)
+        scheme = str(colors.value("General/ColorScheme", "")).lower()
+        if "highcontrast" in scheme or "high-contrast" in scheme:
+            app.setProperty("highContrast", True)
         background = colors.value("Colors:Window/BackgroundNormal")
         if isinstance(background, list) and len(background) == 3:
             try:
@@ -51,12 +57,17 @@ def desktop_palette(app):
                 pass
     elif "GNOME" in desktop:
         settings = QProcess()
+        settings.start("/usr/bin/gsettings", ["get", "org.gnome.desktop.a11y.interface", "high-contrast"])
+        if settings.waitForFinished(500) and bytes(settings.readAllStandardOutput()).strip() == b"true":
+            app.setProperty("highContrast", True)
+        else:
+            settings.kill()
         settings.start("/usr/bin/gsettings", ["get", "org.gnome.desktop.interface", "color-scheme"])
         if settings.waitForFinished(500):
             dark = b"prefer-dark" in bytes(settings.readAllStandardOutput())
         else:
             settings.kill()
-    if not dark:
+    if not dark or app.palette().window().color().lightness() < 128:
         return
     app.setStyle("Fusion")
     palette = app.palette()
@@ -109,7 +120,170 @@ def catalog():
     return entries
 
 
+ROLE = Qt.ItemDataRole
+ASSETS = Path(__file__).parent
+KDE = "KDE" in os.getenv("XDG_CURRENT_DESKTOP", "").split(":")
+ROW = 52
+
+
+def theme():
+    app = QApplication.instance()
+    palette = app.palette()
+    bg = palette.window().color()
+    hints = app.styleHints()
+    # Support older Qt versions as well as desktops with custom contrast themes.
+    accessibility = getattr(hints, "accessibility", lambda: None)()
+    contrast = getattr(accessibility, "contrastPreference", lambda: None)()
+    high = (app.property("highContrast") or getattr(contrast, "name", "") == "HighContrast"
+            or "highcontrast" in (os.getenv("GTK_THEME", "") + app.style().objectName()).lower()
+            or bg.name() in ("#000000", "#ffffff") and palette.windowText().color().name()
+            in ("#ffffff", "#000000"))
+    if high:
+        # GNOME may expose high contrast through gsettings only. In that case
+        # Qt's ordinary blue selection is too light to carry white text.
+        if app.property("highContrast") and bg.name() not in ("#000000", "#ffffff"):
+            fg, base = ("#ffffff", "#000000") if bg.lightness() < 128 else ("#000000", "#ffffff")
+            return dict(high=True, bg=base, panel=base, text=fg, muted=fg, line=fg,
+                        accent=fg, ink=base, hover=base, track=fg, button=fg)
+        return dict(high=True, bg=bg.name(), panel=palette.base().color().name(),
+                    text=palette.text().color().name(), muted=palette.windowText().color().name(),
+                    line=palette.text().color().name(), accent=palette.highlight().color().name(),
+                    ink=palette.highlightedText().color().name(), hover=palette.base().color().name(),
+                    track=palette.text().color().name(), button=palette.windowText().color().name())
+    if bg.lightness() < 128:
+        return dict(high=False, bg="#131521", panel="#1e2232", text="#f4f5ff", muted="#b5bdd2",
+                    line="#383e55", accent="#a6adff", ink="#171a32", hover="#2b314a",
+                    track="#969eb5", button="#b7c1ff")
+    return dict(high=False, bg="#f5f6fc", panel="#ffffff", text="#161c36", muted="#545f7c",
+                line="#dce0ef", accent="#454cd8", ink="#ffffff", hover="#edf0ff",
+                track="#707a94", button="#3741c2")
+
+
+def glyph(name, color):
+    """Small line icons drawn on the same 20-unit grid as the switch."""
+    pm = QPixmap(40, 40)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(QColor(color), 1.65, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    if name == "search":
+        p.drawEllipse(QRectF(2.5, 2.5, 11.5, 11.5))
+        p.drawLine(13, 13, 17, 17)
+    elif name == "details":
+        for x, y in [(4, 11), (10, 4), (16, 8)]:
+            p.drawLine(x, y, x, 16)
+    elif name == "advanced":
+        for y, x in [(6, 7), (14, 13)]:
+            p.drawLine(2, y, x - 2, y)
+            p.drawEllipse(QPointF(x, y), 2.3, 2.3)
+            p.drawLine(x + 2, y, 18, y)
+    else:
+        p.drawRoundedRect(QRectF(2, 3, 16, 14), 3, 3)
+        p.drawLine(2, 8, 18, 8)
+    p.end()
+    return QIcon(pm)
+
+
+class Banner(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.sky = QSvgRenderer(str(ASSETS / "tunnel.svg"))
+        self.setFixedHeight(104)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 3, 16, 3)
+        layout.setSpacing(2)
+        self.title = QLabel()
+        self.title.setObjectName("connection")
+        self.caption = QLabel()
+        self.caption.setObjectName("provider")
+        self.caption.setWordWrap(True)
+        layout.addStretch()
+        layout.addWidget(self.title)
+        layout.addWidget(self.caption)
+        layout.addStretch()
+        self.message(t("Checking…", "Denetleniyor…"), "Sideroute", "waiting")
+
+    def message(self, title, caption, health):
+        if (self.title.text(), self.caption.text(), getattr(self, "health", None)) == (title, caption, health):
+            return
+        self.health = health
+        self.title.setText(title)
+        self.caption.setText(caption)
+        self.caption.setContentsMargins(18, 0, 0, 0)
+        self.update()
+
+    def paintEvent(self, event):
+        c = theme()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        shape = QPainterPath()
+        shape.addRoundedRect(QRectF(self.rect()), 14, 14)
+        if c["high"]:
+            p.fillPath(shape, QColor(c["accent"]))
+            dot = c["ink"]
+        else:
+            p.setClipPath(shape)
+            self.sky.render(p, QRectF(self.rect()))
+            dot = {"connected": "#79ffcf", "waiting": "#ffffff", "down": "#a8dbff"}.get(
+                self.health, "#ffda8a")
+        p.setBrush(QColor(dot))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(27, self.caption.geometry().center().y() + 1), 4.5, 4.5)
+
+
+class SwitchDelegate(QStyledItemDelegate):
+    """Keep real list items with accessible check states. Only their paint changes."""
+    def sizeHint(self, option, index):
+        return QSize(160, ROW)
+
+    def paint(self, p, option, index):
+        p.save()
+        c = self.parent().colors
+        rect = option.rect
+        state = QStyle.StateFlag
+        focused = option.state & state.State_HasFocus
+        hover = option.state & state.State_MouseOver
+        on = bool(index.data(ROLE.CheckStateRole))
+        p.fillRect(rect, QColor(c["hover" if hover or focused else "panel"]))
+        if index.row():
+            p.setPen(QColor(c["line"]))
+            p.drawLine(rect.left() + 54, rect.top(), rect.right() - 12, rect.top())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if focused:
+            p.setPen(QPen(QColor(c["accent"]), 2))
+            p.drawRoundedRect(QRectF(rect.adjusted(2, 2, -2, -2)), 7, 7)
+        icon = index.data(ROLE.DecorationRole)
+        if not icon or icon.isNull():
+            icon = self.parent().fallback
+        icon.paint(p, rect.left() + 14, rect.top() + 12, 28, 28)
+        p.setPen(QColor(c["text"]))
+        label = rect.adjusted(54, 0, -68, 0)
+        text = option.fontMetrics.elidedText(index.data(), Qt.TextElideMode.ElideMiddle, label.width())
+        p.drawText(label, Qt.AlignmentFlag.AlignVCenter, text)
+        x, y = rect.right() - 51, rect.top() + 15
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(c["accent" if on else "track"]))
+        p.drawRoundedRect(QRectF(x, y, 38, 22), 11, 11)
+        p.setBrush(QColor(c["ink" if on else "panel"]))
+        p.drawEllipse(QRectF(x + (19 if on else 3), y + 3, 16, 16))
+        p.restore()
+
+
 class Programs(QListWidget):
+    def __init__(self, title):
+        super().__init__()
+        self.colors = theme()
+        self.setAccessibleName(title)
+        self.setItemDelegate(SwitchDelegate(self))
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setUniformItemSizes(True)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMinimumHeight(ROW)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setVerticalScrollMode(self.ScrollMode.ScrollPerPixel)
+
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             if self.currentItem() and not self.currentItem().isHidden() and not event.isAutoRepeat():
@@ -117,13 +291,82 @@ class Programs(QListWidget):
         else:
             super().keyPressEvent(event)
 
+    def sync(self, rows, active):
+        def key(item):
+            return item.data(ROLE.UserRole)[1] if item else None
+
+        current = key(self.currentItem())
+        old = self.currentRow()
+        scroll = self.verticalScrollBar()
+        pos = scroll.value()
+        top = self.itemAt(2, 0)
+        anchor = key(top)
+        offset = self.visualItemRect(top).top() if top else 0
+        self.setUpdatesEnabled(False)
+        # Retain the actual item for unchanged apps, including its accessible identity.
+        items = {key(self.item(i)): self.item(i) for i in range(self.count())}
+        for i, (name, picture, app_id) in enumerate(rows):
+            item = items.get(app_id)
+            if item is None:
+                item = QListWidgetItem()
+                item.setData(ROLE.UserRole, ["forget" if active else "select", app_id])
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if active else Qt.CheckState.Unchecked)
+                self.insertItem(i, item)
+            elif self.row(item) != i:
+                self.insertItem(i, self.takeItem(self.row(item)))
+            item.setText(name)
+            item.setToolTip(name)
+            item.setData(ROLE.AccessibleTextRole, name + " · " + (
+                t("On", "Açık") if active else t("Off", "Kapalı")))
+            item.setIcon(picture)
+        while self.count() > len(rows):
+            self.takeItem(self.count() - 1)
+        indices = {key(self.item(i)): i for i in range(self.count())}
+        self.setCurrentRow(indices.get(current, min(old, self.count() - 1)))
+        self.doItemsLayout()
+        if pos and anchor in indices:
+            item = self.item(indices[anchor])
+            scroll.setValue(scroll.value() + self.visualItemRect(item).top() - offset)
+        else:
+            scroll.setValue(pos)
+        self.setUpdatesEnabled(True)
+
+
+def panel(layout):
+    frame = QFrame()
+    frame.setObjectName("panel")
+    inner = QVBoxLayout(frame)
+    inner.setContentsMargins(3, 3, 3, 3)
+    inner.setSpacing(0)
+    layout.addWidget(frame)
+    return frame, inner
+
+
+def section(text):
+    label = QLabel(text)
+    label.setObjectName("section")
+    return label
+
+
+class RouteText(QSyntaxHighlighter):
+    """Emphasize the application lines in the unmodified CLI output."""
+    def highlightBlock(self, line):
+        if line and not line[0].isspace():
+            fmt = QTextCharFormat()
+            fmt.setForeground(QColor(theme()["button"]))
+            fmt.setFontWeight(650)
+            self.setFormat(0, len(line.encode("utf-16-le")) // 2, fmt)
+
 
 class Desktop(QWidget):
     def __init__(self):
         super().__init__()
+        self.setObjectName("desktop")
         self.setWindowTitle("Sideroute")
-        self.resize(510, 610)
-        icon = QIcon(str(Path(__file__).with_name("sideroute.svg")))
+        self.resize(552, min(640, self.screen().availableGeometry().height() - 54))
+        self.setMinimumWidth(min(400, self.screen().availableGeometry().width() - 12))
+        icon = QIcon(str(ASSETS / "sideroute.svg"))
         self.setWindowIcon(icon)
         self.tray = QSystemTrayIcon(icon, self)
         self.menu = QMenu(self)
@@ -131,61 +374,80 @@ class Desktop(QWidget):
         self.tray.activated.connect(self.activate_tray)
         self.busy = False
         self.state = {}
-        self.setStyleSheet("""
-            QWidget {font-size: 14px}
-            QLabel#title {font-size: 24px; font-weight: bold}
-            QLabel#section {font-weight: bold; padding-top: 8px}
-            QPushButton, QLineEdit {padding: 7px}
-            QListWidget::item {padding: 7px}
-        """)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(9)
-        header = QHBoxLayout()
+        self.body = layout
+        layout.setContentsMargins(24, 17, 24, 16)
+        layout.setSpacing(10)
+        self.header = QWidget()
+        header = QHBoxLayout(self.header)
+        header.setContentsMargins(0, 0, 0, 0)
+        self.heading = header
         logo = QLabel()
-        logo.setPixmap(icon.pixmap(44, 44))
+        logo.setPixmap(icon.pixmap(QSize(34, 34), 2.0))
         header.addWidget(logo)
-        titles = QVBoxLayout()
         title = QLabel("Sideroute")
         title.setObjectName("title")
-        titles.addWidget(title)
-        self.status = QLabel(t("Checking connection…", "Bağlantı denetleniyor…"))
-        self.status.setWordWrap(True)
-        titles.addWidget(self.status)
-        header.addLayout(titles, 1)
-        details = QPushButton(DETAILS)
-        details.clicked.connect(self.details)
-        header.addWidget(details)
-        layout.addLayout(header)
-        more = QPushButton(ADVANCED)
-        self.options = QMenu(more)
-        more.setMenu(self.options)
+        header.addWidget(title, 1)
+        self.details_button = QPushButton(DETAILS)
+        self.details_button.clicked.connect(self.details)
+        header.addWidget(self.details_button)
+        layout.addWidget(self.header)
+
+        self.banner = Banner()
+        layout.addWidget(self.banner)
         self.setup = QPushButton(WARP)
+        self.setup.setObjectName("primary")
         self.setup.clicked.connect(self.warp)
         self.setup.hide()
         layout.addWidget(self.setup)
-        self.active = Programs()
-        self.active_title = QLabel(EMPTY)
-        self.active_title.setObjectName("section")
+        self.welcome = QLabel(t("Turn on a switch to use the VPN for just that app.",
+                                 "VPN kullanmasını istediğin uygulamanın anahtarını aç."))
+        self.welcome.setWordWrap(True)
+        self.welcome.setObjectName("welcome")
+        layout.addWidget(self.welcome)
+        self.active_title = section(REMOVE)
         layout.addWidget(self.active_title)
-        layout.addWidget(self.active)
-        label = QLabel(ROUTE)
-        label.setObjectName("section")
-        layout.addWidget(label)
+        self.saved, inner = panel(layout)
+        self.active = Programs(REMOVE)
+        inner.addWidget(self.active)
+        self.saved.hide()
+        self.active_title.hide()
+        self.available_title = section(ROUTE)
+        layout.addWidget(self.available_title)
+        self.running, inner = panel(layout)
         self.search = QLineEdit()
         self.search.setPlaceholderText(t("Find an app…", "Uygulama ara…"))
+        self.search.setAccessibleName(self.search.placeholderText())
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
-        layout.addWidget(self.search)
-        self.available = Programs()
-        layout.addWidget(self.available, 1)
+        self.find_icon = self.search.addAction(QIcon(), QLineEdit.ActionPosition.LeadingPosition)
+        self.find_icon.triggered.connect(self.search.setFocus)
+        inner.addWidget(self.search)
+        self.available = Programs(ROUTE)
+        inner.addWidget(self.available, 1)
         self.hint = QLabel()
+        self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint.setWordWrap(True)
-        layout.addWidget(self.hint)
-        layout.addWidget(more)
-        for view, title in [(self.available, ROUTE), (self.active, REMOVE)]:
-            view.setAccessibleName(title)
-            view.setIconSize(QSize(28, 28))
+        self.hint.setMinimumHeight(ROW)
+        self.hint.hide()
+        inner.addWidget(self.hint)
+        layout.setStretchFactor(self.running, 1)
+        footer = QHBoxLayout()
+        self.footer = footer
+        self.compact = False
+        self.more = QPushButton(ADVANCED)
+        self.more.setObjectName("options")
+        self.options = QMenu(self.more)
+        self.more.setMenu(self.options)
+        footer.addWidget(self.more)
+        footer.addStretch()
+        self.shortcut = QLabel("Meta + Alt + V")
+        self.shortcut.setObjectName("keys")
+        self.shortcut.setToolTip(t("Switch the active app", "Etkin uygulama için aç veya kapat"))
+        self.shortcut.setVisible(KDE)
+        footer.addWidget(self.shortcut)
+        layout.addLayout(footer)
+        for view in (self.available, self.active):
             view.itemClicked.connect(self.choose)
         self.actions = [(WARP, self.warp), (PAIR, self.pair), (REPORT, self.report),
                         (OFF, self.off), (QUIT, self.quit_direct)]
@@ -193,11 +455,16 @@ class Desktop(QWidget):
             if text == OFF:
                 self.options.addSeparator()
             self.options.addAction(text, action)
+        QShortcut(QKeySequence.StandardKey.Find, self, activated=self.find)
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.escape)
+        self.restyle()
+        self.fit_active()
+        QApplication.instance().paletteChanged.connect(self.restyle)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.poll = QProcess(self)
         self.poll.finished.connect(self.receive)
-        self.poll.errorOccurred.connect(lambda _: self.status.setText(self.poll.errorString()))
+        self.poll.errorOccurred.connect(lambda _: self.problem())
         self.task = QProcess(self)
         self.task.finished.connect(self.done)
         self.task.errorOccurred.connect(self.start_error)
@@ -208,6 +475,80 @@ class Desktop(QWidget):
         self.timer.start(5000)
         self.run(["resume"])
 
+    def restyle(self):
+        c = theme()
+        for view in (self.active, self.available):
+            view.colors = c
+            view.fallback = glyph("app", c["muted"])
+        self.more.setIcon(glyph("advanced", c["muted"]))
+        self.details_button.setIcon(glyph("details", c["button"]))
+        self.find_icon.setIcon(glyph("search", c["muted"]))
+        banner_ink = c["ink"] if c["high"] else "#ffffff"
+        self.setStyleSheet("""
+            QWidget#desktop, QDialog {background: %(bg)s}
+            QWidget {color: %(text)s; font-size: 14px}
+            QLabel {background: transparent}
+            QLabel#title {font-size: 21px; font-weight: 650}
+            QLabel#connection {color: %(banner)s; font-size: 25px; font-weight: 650}
+            QLabel#provider {color: %(banner)s; font-size: 14px; font-weight: 500}
+            QLabel#section {font-size: 15px; font-weight: 650; padding-top: 6px}
+            QLabel#keys {font-size: 12px; color: %(muted)s; padding: 4px 7px;
+                         border: 1px solid %(line)s; border-radius: 5px}
+            QLabel#welcome {padding-top: 8px}
+            QFrame#panel, QPlainTextEdit, QLineEdit {background: %(panel)s;
+                border: 1px solid %(line)s; border-radius: 12px}
+            QPlainTextEdit {padding: 12px; font-size: 13px}
+            QListWidget {border: none; background: %(panel)s; outline: none}
+            QScrollBar:vertical {background: transparent; width: 10px; margin: 4px 2px}
+            QScrollBar::handle:vertical {background: %(track)s; border-radius: 3px; min-height: 20px}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {height: 0px}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {background: transparent}
+            QLineEdit {padding: 8px 10px; selection-background-color: %(accent)s;
+                selection-color: %(ink)s}
+            QFrame#panel QLineEdit {padding: 8px 10px; border-color: transparent;
+                border-radius: 8px; border-bottom: 1px solid %(line)s}
+            QFrame#panel QLineEdit:focus, QLineEdit:focus, QPlainTextEdit:focus {
+                border: 2px solid %(accent)s; padding: 7px 9px}
+            QPushButton {padding: 7px 12px; border-radius: 8px; border: 1px solid %(line)s;
+                background: %(panel)s; color: %(button)s; font-weight: 600}
+            QPushButton#options {background: transparent; color: %(muted)s;
+                padding-left: 3px; padding-right: 18px; border-color: transparent}
+            QPushButton#options:hover, QPushButton:hover {background: %(hover)s}
+            QPushButton#primary, QPushButton:pressed {background: %(accent)s; color: %(ink)s}
+            QPushButton#options:focus {border: 2px solid %(accent)s; padding: 6px 17px 6px 2px}
+            QPushButton:focus {border: 2px solid %(accent)s; padding: 6px 11px}
+            QPushButton#primary:focus {border-color: %(text)s}
+            QPushButton#primary:disabled {background: %(hover)s; color: %(muted)s}
+            QMenu {background: %(panel)s; border: 1px solid %(line)s; padding: 5px}
+            QMenu::item {padding: 7px 22px; border-radius: 5px}
+            QMenu::item:selected {color: %(ink)s; background: %(accent)s}
+            QMenu::item:disabled {color: %(muted)s}
+            QMenu::separator {height: 1px; background: %(line)s; margin: 5px}
+        """ % dict(c, banner=banner_ink))
+        self.placeholder(self.search)
+
+    @staticmethod
+    def placeholder(field):
+        # Qt 6.4 has no placeholder-text-color stylesheet property.
+        field.ensurePolished()
+        pal = field.palette()
+        pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(theme()["muted"]))
+        field.setPalette(pal)
+
+    def escape(self):
+        if self.search.text():
+            self.search.clear()
+        else:
+            self.close()
+
+    def find(self):
+        self.search.setFocus()
+        self.search.selectAll()
+
+    def problem(self):
+        self.banner.message(t("Service unavailable", "Hizmet kullanılamıyor"),
+                            t("Run setup again.", "Kurulumu tekrarla."), "unknown")
+
     def activate_tray(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
             self.present()
@@ -215,6 +556,7 @@ class Desktop(QWidget):
     @pyqtSlot()
     def present(self):
         self.showNormal()
+        self.fit_screen()
         self.raise_()
         self.activateWindow()
         self.refresh()
@@ -240,25 +582,33 @@ class Desktop(QWidget):
         try:
             self.render(json.loads(data))
         except (ValueError, KeyError):
-            self.status.setText(t("Cannot read status. Reopen Sideroute.", "Durum okunamadı. Sideroute’u yeniden açın."))
+            self.problem()
 
     def render(self, state):
         provider = "Cloudflare WARP" if state["warp"] else t("My server", "Sunucum")
-        status = {
-            "unknown": t("Sideroute service unavailable. Run the installer again.", "Sideroute hizmetine ulaşılamıyor. Kurulumu tekrarlayın."),
-            "broken": t("Some apps may be connecting directly.", "Bazı uygulamalar doğrudan bağlanıyor olabilir."),
-            "unpaired": t("Choose WARP below or pair with your server in Advanced options.", "Aşağıdan WARP’ı seçin veya Gelişmiş seçenekler’den sunucunuzla eşleştirin."),
-            "down": t("Ready", "Hazır") + " · " + provider,
-            "waiting": t("Connecting…", "Bağlanıyor…") + " · " + provider,
-            "connected": t("Connected", "Bağlı") + " · " + provider,
-            "stale": t("No response. Check your connection.", "Yanıt yok. Bağlantınızı kontrol edin.") + " · " + provider,
-        }[state["health"]]
-        self.setup.setVisible(state["health"] == "unpaired")
-        self.status.setText(status)
+        health = state["health"]
+        title, caption = {
+            "unknown": (t("Service unavailable", "Hizmet kullanılamıyor"),
+                        t("Run setup again.", "Kurulumu tekrarla.")),
+            "broken": (t("Routing problem", "Bağlantı sorunu"),
+                       t("Some apps may connect directly.", "Bazı uygulamalar VPN’i atlayabilir.")),
+            "unpaired": (t("Set up a connection", "Bağlantı kur"),
+                         t("Choose WARP or your own server.", "WARP veya kendi sunucunu seç.")),
+            "down": (t("Ready", "Hazır"), provider),
+            "waiting": (t("Connecting…", "Bağlanıyor…"), provider),
+            "connected": (t("Connected", "Bağlı"), provider),
+            "stale": (t("No response", "Yanıt yok"), t("Check your connection.", "Bağlantını kontrol et.")),
+        }[health]
+        self.setup.setVisible(health == "unpaired")
+        self.banner.message(title, caption, health)
+        status = title + " · " + caption
         self.tray.setToolTip("Sideroute · " + status)
         if state == self.state or self.menu.isVisible():
             return
         self.state = state
+        icon = ("warn" if health in ("unknown", "broken", "stale") else
+                "on" if health == "connected" and state["active"] else "off")
+        self.tray.setIcon(QIcon(str(ASSETS / f"tray-{icon}.svg")))
         self.menu.clear()
         self.menu.addAction(t("Open Sideroute", "Sideroute’u aç"), self.present)
         self.menu.addAction(status, self.present)
@@ -267,69 +617,134 @@ class Desktop(QWidget):
         for active, view in [(True, self.active), (False, self.available)]:
             apps = state["active" if active else "available"]
             if active:
-                self.active_title.setText(REMOVE if apps else EMPTY)
-                view.setVisible(bool(apps))
-                view.setFixedHeight(6 + min(3, len(apps)) * 45)
-                self.menu.addAction(self.active_title.text()).setEnabled(False)
+                self.active_title.setVisible(bool(apps))
+                if not apps and self.active.hasFocus():
+                    self.search.setFocus()
+                self.saved.setVisible(bool(apps))
+                self.welcome.setVisible(not apps and health != "unpaired")
+                heading = ROUTE if apps else t("Running apps", "Çalışan uygulamalar")
+                self.available_title.setText(heading)
+                self.available.setAccessibleName(heading)
+                if apps:
+                    self.menu.addAction(REMOVE).setEnabled(False)
                 menu = self.menu
             else:
                 menu = self.menu.addMenu(ROUTE)
-                menu.addAction(self.search.placeholderText(), self.present)
-            previous = view.currentRow()
-            view.clear()
-            rows = []
-            for key, (binary, pid) in apps.items():
-                alias = key.partition(":")[2].split("/")[0]
-                entry = (self.entries.get(alias.casefold()) or self.entries.get(binary.casefold())
-                         or self.entries.get(binary.casefold().removesuffix("-bin")))
-                if not entry and not active and not key.startswith(("image:", "appimage:")):
-                    continue
-                fallback = binary if key.startswith(("image:", "appimage:")) else t("Other app", "Diğer uygulama")
-                name, icon = entry or (fallback, "")
-                rows.append((name, icon, key, pid))
-            for name, icon, key, pid in sorted(rows):
-                if sum(r[0] == name for r in rows) > 1:
-                    name += " · " + str(1 + sum(view.item(i).text().startswith(name + " · ") for i in range(view.count())))
-                if not pid:
-                    name += t(" · next launch", " · sonraki açılışta")
-                if not icon and pid and key.startswith(("image:", "appimage:")):
-                    try:
-                        mount = next(p for p in Path(f"/proc/{pid}/exe").readlink().parents
-                                     if p.name.startswith(".mount_"))
-                        icon = str(mount / ".DirIcon")
-                    except (OSError, StopIteration):
-                        pass
-                picture = QIcon(icon) if icon.startswith("/") else QIcon.fromTheme(icon)
-                if picture.isNull():
-                    picture = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
-                item = QListWidgetItem(picture, name, view)
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsUserCheckable)
-                item.setCheckState(Qt.CheckState.Checked if active else Qt.CheckState.Unchecked)
-                args = ["forget", key] if active else ["select", key]
-                item.setData(Qt.ItemDataRole.UserRole, args)
+                menu.addAction(self.search.placeholderText(), self.find_from_tray)
+            rows = self.rows(apps, active)
+            for name, picture, app_id in rows:
+                args = ["forget" if active else "select", app_id]
                 action = menu.addAction(picture, name.replace("&", "&&"))
                 action.setCheckable(True)
                 action.setChecked(active)
                 action.triggered.connect(lambda checked=False, a=args: self.run(a))
-            if previous >= 0:
-                view.setCurrentRow(min(previous, view.count() - 1))
+            view.sync(rows, active)
+        self.fit_active()
         self.filter()
+        # Only follow a user-initiated move. Background refreshes retain both
+        # lists' anchors, even when a different program disappears above them.
+        moved = getattr(self, "moved", None)
+        if moved:
+            view, app_id = moved
+            self.moved = None
+            for i in range(view.count()):
+                item = view.item(i)
+                if item.data(ROLE.UserRole)[1] == app_id and not item.isHidden():
+                    view.setCurrentItem(item)
+                    view.scrollToItem(item)
+                    view.setFocus()
+                    break
         self.menu.addSeparator()
         for text, action in self.actions:
             self.menu.addAction(text, action)
 
+    def find_from_tray(self):
+        self.present()
+        self.find()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_active()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not hasattr(self, "tracking"):
+            self.tracking = self.windowHandle()
+            self.tracking.screenChanged.connect(self.fit_screen)
+
+    def fit_screen(self):
+        self.fit_active()
+        work = self.screen().availableGeometry()
+        self.resize(min(self.width(), work.width() - 12), min(self.height(), work.height() - 42))
+
+    def fit_active(self):
+        available = self.screen().availableGeometry().height()
+        short = available < 570 or self.height() < 512
+        tiny = available < 440
+        if self.compact != tiny:
+            self.compact = tiny
+            self.shortcut.setVisible(KDE and not tiny)
+            (self.footer if tiny else self.heading).addWidget(self.details_button)
+            self.header.setVisible(not tiny)
+            self.details_button.show()
+        self.banner.setFixedHeight(62 if tiny else 76 if short else 104)
+        self.body.setSpacing(3 if tiny else 5 if short else 10)
+        self.body.setContentsMargins(*((16, 6, 16, 6) if short else (24, 17, 24, 16)))
+        count = min(3, max(1, (self.height() - 450) // ROW), self.active.count())
+        self.active.setFixedHeight(max(count, 1) * ROW)
+
+    def rows(self, apps, active):
+        rows = []
+        for key, (binary, pid) in apps.items():
+            alias = key.partition(":")[2].split("/")[0]
+            entry = (self.entries.get(alias.casefold()) or self.entries.get(binary.casefold())
+                     or self.entries.get(binary.casefold().removesuffix("-bin")))
+            if not entry and not active and not key.startswith(("image:", "appimage:")):
+                continue
+            fallback = binary if key.startswith(("image:", "appimage:")) else t("Other app", "Diğer uygulama")
+            name, icon = entry or (fallback, "")
+            rows.append((name, icon, key, pid))
+        counts = Counter(row[0] for row in rows)
+        seen = Counter()
+        result = []
+        for name, icon, key, pid in sorted(rows):
+            if counts[name] > 1:
+                seen[name] += 1
+                name += " · " + str(seen[name])
+            if not pid:
+                name += t(" · next launch", " · sonraki açılışta")
+            if not icon and pid and key.startswith(("image:", "appimage:")):
+                try:
+                    mount = next(p for p in Path(f"/proc/{pid}/exe").readlink().parents
+                                 if p.name.startswith(".mount_"))
+                    icon = str(mount / ".DirIcon")
+                except (OSError, StopIteration):
+                    pass
+            picture = QIcon(icon) if icon.startswith("/") else QIcon.fromTheme(icon)
+            result.append((name, picture, key))
+        return result
+
     def filter(self):
         visible = False
+        query = self.search.text().casefold().replace("i\u0307", "i")
         for i in range(self.available.count()):
             item = self.available.item(i)
-            item.setHidden(self.search.text().casefold() not in item.text().casefold())
+            item.setHidden(query not in item.text().casefold().replace("i\u0307", "i"))
             visible |= not item.isHidden()
-        self.hint.setText(t("No matches. Try another name.", "Sonuç yok. Başka bir ad deneyin.")
-                          if self.search.text() else t("Open an app to see it here.", "Açtığınız uygulamalar burada görünür."))
+        self.hint.setText(t("No matches. Try another name.", "Sonuç yok. Başka bir ad dene.")
+                          if query else t("Open an app to see it here.", "Açtığın uygulamalar burada görünür."))
+        if not visible and self.available.hasFocus():
+            self.search.setFocus()
         self.hint.setVisible(not visible)
+        self.available.setVisible(visible)
 
     def choose(self, item):
-        self.run(item.data(Qt.ItemDataRole.UserRole))
+        args = item.data(ROLE.UserRole)
+        self.run(args)
+        if args[0] == "select" and self.search.text():
+            self.search.clear()
+            self.available.setCurrentRow(0)
+            self.available.scrollToTop()
 
     def off(self):
         self.run(["off"])
@@ -337,31 +752,60 @@ class Desktop(QWidget):
     def quit_direct(self):
         self.run(["pause"], after=self.stop)
 
-    def details(self):
+    def dialog(self, name, width):
         dialog = QDialog(self)
-        dialog.setWindowTitle(DETAILS)
-        dialog.resize(760, 530)
+        dialog.setWindowTitle(name + " · Sideroute")
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.resize(min(width, self.screen().availableGeometry().width() - 32),
+                      min(510, self.screen().availableGeometry().height() - 60))
         layout = QVBoxLayout(dialog)
-        title = QLabel(t("Processes and connections · routing policy",
-                         "Süreçler ve bağlantılar · yönlendirme kuralları"))
-        title.setObjectName("section")
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(12)
+        title = QLabel(name)
+        title.setObjectName("title")
         layout.addWidget(title)
+        return dialog, layout
+
+    def reader(self, name):
         view = QPlainTextEdit()
+        view.setAccessibleName(name)
+        view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         view.setReadOnly(True)
+        return view
+
+    def details(self):
+        dialog, layout = self.dialog(DETAILS, 730)
+        subtitle = QLabel(t("Processes and live connections · routes based on your rules",
+                            "Süreçler ve canlı bağlantılar · kurallarına göre bağlantı yolları"))
+        subtitle.setWordWrap(True)
+        layout.addWidget(subtitle)
+        view = self.reader(subtitle.text())
+        view.highlight = RouteText(view.document())
         layout.addWidget(view)
+        footer = QHBoxLayout()
         options = QPushButton(ADVANCED)
         menu = QMenu(options)
         for text, action in self.actions[:3]:
             menu.addAction(text, action)
         options.setMenu(menu)
-        layout.addWidget(options)
+        footer.addWidget(options)
+        footer.addStretch()
+        close = QPushButton(t("Back to apps", "Uygulamalara dön"))
+        close.clicked.connect(dialog.accept)
+        footer.addWidget(close)
+        layout.addLayout(footer)
         process = QProcess(dialog)
 
         def update():
-            data = bytes(process.readAllStandardOutput()).decode(errors="replace")
+            data = bytes(process.readAllStandardOutput()).decode(errors="replace").strip()
+            if view.textCursor().hasSelection() or (data and view.toPlainText() == data):
+                return
             scroll = view.verticalScrollBar()
-            pos = scroll.value()
-            view.setPlainText(data.strip() or t("No data available.", "Veri yok."))
+            pos, cursor = scroll.value(), view.textCursor().position()
+            view.setPlainText(data or t("No running apps.", "Çalışan uygulama yok."))
+            text_cursor = view.textCursor()
+            text_cursor.setPosition(min(cursor, view.document().characterCount() - 1))
+            view.setTextCursor(text_cursor)
             scroll.setValue(pos)
 
         def refresh():
@@ -371,22 +815,27 @@ class Desktop(QWidget):
         process.finished.connect(update)
         timer = QTimer(dialog)
         timer.timeout.connect(refresh)
+
+        def stop():
+            # A QProcess may emit finished from its destructor. Disconnect
+            # before Qt deletes the text view that the callback updates.
+            timer.stop()
+            process.finished.disconnect(update)
+            if process.state() != QProcess.ProcessState.NotRunning:
+                process.kill()
+                process.waitForFinished(500)
+
+        dialog.finished.connect(stop)
         timer.start(3000)
         refresh()
-        dialog.exec()
-        timer.stop()
-        process.kill()
-        dialog.deleteLater()
+        dialog.open()
 
     def report(self):
         self.run(["report"], after=self.show_report)
 
     def show_report(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle(REPORT)
-        dialog.resize(550, 400)
-        view = QPlainTextEdit()
-        view.setReadOnly(True)
+        dialog, layout = self.dialog(REPORT, 620)
+        view = self.reader(REPORT)
         report = bytes(self.task.readAllStandardOutput()).decode(errors="replace")
         if t(False, True):
             for en, tr in {
@@ -401,22 +850,58 @@ class Desktop(QWidget):
                 "Direct HTTPS": "Doğrudan HTTPS", "Tunnel HTTPS": "Tünel üzerinden HTTPS",
                 "OK, IP masked": "Başarılı, IP gizli", "Same exit IP": "Çıkış IP’si aynı",
                 "no answer": "yanıt yok", "true": "evet", "false": "hayır",
-                "skipped (select an app first)": "atlandı (önce bir uygulama seçin)",
+                "skipped (select an app first)": "atlandı (önce bir uygulama seç)",
             }.items():
                 report = report.replace(en, tr)
         view.setPlainText(report)
-        layout = QVBoxLayout(dialog)
         layout.addWidget(view)
         copy = QPushButton(t("Copy report", "Raporu kopyala"))
         copy.clicked.connect(lambda: QApplication.clipboard().setText(view.toPlainText()))
         layout.addWidget(copy)
-        dialog.exec()
+        dialog.open()
 
     def pair(self):
-        code, ok = QInputDialog.getText(self, PAIR, t("Paste the pairing code from your server.", "Sunucunuzdaki eşleştirme kodunu yapıştırın."),
-                                        QLineEdit.EchoMode.Password)
-        if ok and code.strip():
-            self.run(["/usr/local/bin/sideroute-helper", "pair"], code.strip())
+        dialog, layout = self.dialog(PAIR, 460)
+        instruction = t("Paste the pairing code from your server.",
+                        "Sunucundaki eşleştirme kodunu yapıştır.")
+        label = QLabel(instruction)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        code = QLineEdit()
+        code.setAccessibleName(instruction)
+        code.setEchoMode(QLineEdit.EchoMode.Password)
+        code.setPlaceholderText("sr1:…")
+        self.placeholder(code)
+        label.setBuddy(code)
+        layout.addWidget(code)
+        footer = QHBoxLayout()
+        cancel = QPushButton(t("Cancel", "İptal"))
+        cancel.clicked.connect(dialog.reject)
+        pair = QPushButton(t("Pair", "Eşleştir"))
+        pair.setObjectName("primary")
+        pair.setDefault(True)
+        pair.setEnabled(False)
+        code.textChanged.connect(lambda s: pair.setEnabled(bool(s.strip())))
+
+        def submit():
+            secret = code.text().strip()
+            if not secret.lower().startswith("sr1:"):
+                label.setText(t("Use the whole code, starting with sr1:.", "sr1: ile başlayan kodun tamamını gir."))
+                code.selectAll()
+                code.setFocus()
+                return
+            code.clear()
+            dialog.accept()
+            self.run(["/usr/local/bin/sideroute-helper", "pair"], secret)
+
+        pair.clicked.connect(submit)
+        footer.addStretch()
+        footer.addWidget(cancel)
+        footer.addWidget(pair)
+        layout.addLayout(footer)
+        dialog.setMinimumWidth(min(440, self.screen().availableGeometry().width() - 32))
+        dialog.adjustSize()
+        dialog.open()
 
     def warp(self):
         self.run(["/usr/local/bin/sideroute-helper", "pair"], "warp")
@@ -426,9 +911,14 @@ class Desktop(QWidget):
             return
         self.busy = True
         self.after = after
+        self.previous_focus = self.focusWidget()
+        if args[0] in ("select", "forget") and self.previous_focus in (self.available, self.active):
+            self.previous_focus = self.active if args[0] == "select" else self.available
+            self.moved = (self.previous_focus, args[1])
         self.setEnabled(False)
         self.menu.setEnabled(False)
-        self.status.setText(t("Working…", "İşlem sürüyor…"))
+        self.banner.message(t("Connecting…", "Bağlanıyor…") if args[0] in ("select", "resume") or secret
+                            else t("Working…", "İşlem sürüyor…"), "Sideroute", "waiting")
         self.task.start("/usr/bin/pkexec" if secret else CLI, args)
         if secret:
             self.task.write(secret.encode())
@@ -442,14 +932,17 @@ class Desktop(QWidget):
         self.busy = False
         self.setEnabled(True)
         self.menu.setEnabled(True)
+        if self.previous_focus and self.previous_focus.isVisible():
+            self.previous_focus.setFocus()
         err = bytes(self.task.readAllStandardError()).decode(errors="replace").strip()
         self.refresh()
         if code or err:
+            self.moved = None
             box = QMessageBox(self)
             box.setWindowTitle(t("Sideroute warning", "Sideroute uyarısı"))
             box.setTextFormat(Qt.TextFormat.PlainText)
             box.setText(t("Action failed. Check your connection. For a troubleshooting report, open Advanced options.",
-                          "İşlem başarısız oldu. Bağlantınızı kontrol edin. Sorun giderme raporu için Gelişmiş seçenekler’i açın."))
+                          "İşlem başarısız oldu. Bağlantını kontrol et. Sorun giderme raporu için Gelişmiş seçenekler’i aç."))
             box.setDetailedText(err)
             box.exec()
         elif self.after:

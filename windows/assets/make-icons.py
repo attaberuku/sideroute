@@ -19,3 +19,9 @@ def ico(svg: str, sizes: list[int], out: str) -> None:
 ico("app.svg", [16, 20, 24, 32, 40, 48, 64, 256], "app.ico")
 for state in ("off", "on", "warn"):
     ico(f"tray-{state}.svg", [16, 20, 24, 32, 40, 48], f"tray-{state}.ico")
+
+desktop = here.parent.parent / "client" / "desktop"
+for svg in here.glob("tray-*.svg"):
+    (desktop / svg.name).write_bytes(svg.read_bytes())
+subprocess.run(["rsvg-convert", "-z", "2", "-o", str(here / "tunnel.png"),
+                str(desktop / "tunnel.svg")], check=True)
