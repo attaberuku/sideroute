@@ -21,6 +21,12 @@ cp "$PWD/dist/${4##*/}" "$3"
 EOF
 chmod +x /tmp/fixture/curl
 install_client() { PATH="/tmp/fixture:$PATH" bash -s -- --no-pair < client/install.sh; }
+# Corruption must stop before installing anything.
+cp dist/SHA256SUMS /tmp/checksums
+sed -i 's/^[0-9a-f]\{64\}/0000000000000000000000000000000000000000000000000000000000000000/' dist/SHA256SUMS
+if install_client; then exit 1; fi
+test ! -e /usr/local/bin/sideroute-helper
+mv /tmp/checksums dist/SHA256SUMS
 install_client
 install_client
 test -f "$HOME/.config/autostart/sideroute.desktop"
@@ -49,8 +55,15 @@ pid=$(systemctl --user show sr-test.scope -p ControlGroup --value)
 pid=$(head -1 "/sys/fs/cgroup$pid/cgroup.procs")
 sideroute toggle "$pid"
 grep -q app-sideroute.slice "/proc/$pid/cgroup"
+cat >/tmp/fixture/curl <<'EOF'
+#!/bin/sh
+printf 'ip=192.0.2.123\nwarp=off\n'
+EOF
+PATH="/tmp/fixture:$PATH" sideroute report >/tmp/report
+grep -q "Same exit IP: true" /tmp/report
+if grep -Eq '192\.0\.2|127\.0\.0|10\.77\.' /tmp/report; then exit 1; fi
 sideroute off
-! grep -q app-sideroute.slice "/proc/$pid/cgroup"
+if grep -q app-sideroute.slice "/proc/$pid/cgroup"; then exit 1; fi
 kill "$pid" || true
 wait "$scope" || true
 sideroute uninstall

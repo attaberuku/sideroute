@@ -122,7 +122,7 @@ if [ ${#missing[@]} -gt 0 ]; then
             sudo apt-get update -qq
             sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wireguard-tools nftables iproute2 libnotify-bin pkexec python3-pyqt6 python3-pyqt6.qtsvg qt6-wayland curl ca-certificates tar ;;
         *" fedora "*) sudo dnf install -y wireguard-tools nftables iproute libnotify polkit python3-pyqt6 qt6-qtsvg qt6-qtwayland tar ;;
-        *" opensuse"*|*" suse "*) sudo zypper --non-interactive install wireguard-tools nftables iproute2 libnotify-tools polkit python3-PyQt6 qt6-wayland curl tar ;;
+        *" opensuse"*|*" suse "*) sudo zypper --non-interactive install wireguard-tools nftables iproute2 libnotify-tools polkit pkexec python3-PyQt6 qt6-wayland curl tar ;;
         *) die "unsupported package manager. Install ${missing[*]} and run this command again." ;;
     esac
 fi

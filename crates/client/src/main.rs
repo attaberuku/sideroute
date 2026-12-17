@@ -38,12 +38,17 @@ fn in_tunnel(cgroup: &str) -> bool {
     cgroup.starts_with(&format!("{}/", tunnel_cgroup(uid())))
 }
 
+fn local<'a>(english: &'a str, turkish: &'a str) -> &'a str {
+    let lang = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
+    if lang.starts_with("tr") { turkish } else { english }
+}
+
 fn notify(title: &str, body: &str, icon: &str) {
     let _ = Command::new("notify-send")
-        .args(["-a", "Sideroute", "-i", icon, title, body])
+        .args(["-a", "Sideroute", "-i", icon, "--", title, body])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .status();
 }
 
 /// Runs the root helper through the passwordless sudo rule.
@@ -232,13 +237,13 @@ impl Service {
         if in_tunnel(&cg) {
             self.move_to(&pids, "app.slice", &name).await.map_err(|e| e.to_string())?;
             Self::kill_sockets(&pids);
-            notify("Tunnel off", &format!("{name} now connects directly."), "network-wired");
+            notify(local("Tunnel off", "Tünel kapalı"), &format!("{name} {}", local("now connects directly.", "artık doğrudan bağlanıyor.")), "network-wired");
             return Ok("direct");
         }
         self.ensure_up().await?;
         self.move_to(&pids, SLICE, &name).await.map_err(|e| e.to_string())?;
         Self::kill_sockets(&pids);
-        notify("Tunnel on", &format!("{name} ({} processes) now connects through the tunnel.", pids.len()), "network-vpn");
+        notify(local("Tunnel on", "Tünel açık"), &format!("{name} {}", local("moved to the tunnel.", "tünele alındı.")), "network-vpn");
         Ok("tunnel")
     }
 }
@@ -290,7 +295,7 @@ impl Service {
         let _ = self.systemd("StopUnit", &(HOLDER, "replace")).await;
         match helper(&["down"]) {
             Ok(_) => {
-                notify("Tunnel off", "All apps connect directly again.", "network-wired");
+                notify(local("Tunnel off", "Tünel kapalı"), local("All programs connect directly.", "Tüm programlar doğrudan bağlanıyor."), "network-wired");
                 "ok".into()
             }
             Err(e) => format!("error: {e}"),
@@ -399,7 +404,8 @@ fn programs() -> (Vec<(String, u32)>, Vec<(String, u32)>) {
 }
 
 fn health(s: &str) -> &'static str {
-    if s.contains("paired: no") { "unpaired" }
+    if s.contains("policy: missing") { "broken" }
+    else if s.contains("paired: no") { "unpaired" }
     else if s.contains("tunnel: down") { "down" }
     else if s.contains("tunnel: connected") { "connected" }
     else if s.contains("last handshake") { "stale" }
@@ -410,8 +416,10 @@ fn health(s: &str) -> &'static str {
 fn desktop_state() -> Result<(), String> {
     let s = helper(&["status"]).unwrap_or_default();
     let (active, available) = programs();
+    let mut state = health(&s);
+    if !active.is_empty() && state == "down" { state = "broken"; }
     println!("{}", serde_json::json!({
-        "health": health(&s), "warp": s.contains("Cloudflare WARP"), "active": active, "available": available
+        "health": state, "warp": s.contains("Cloudflare WARP"), "active": active, "available": available
     }));
     Ok(())
 }
@@ -462,6 +470,20 @@ fn report() -> Result<(), String> {
     Ok(())
 }
 
+/// WireGuard roams automatically. Re-resolve hostnames and restore routes if
+/// connectivity is still stale after resume or the interface was removed.
+/// Never turn the tunnel off as part of recovery.
+fn recover() {
+    loop {
+        thread::sleep(Duration::from_secs(60));
+        if tunneled().is_empty() { continue; }
+        let Ok(s) = helper(&["status"]) else { continue };
+        if matches!(health(&s), "broken" | "down" | "stale" | "waiting") && !tunneled().is_empty() {
+            if let Err(e) = helper(&["up"]) { eprintln!("reconnect: {e}"); }
+        }
+    }
+}
+
 fn usage() -> ExitCode {
     eprintln!(
         "usage: sideroute <command>\n\n\
@@ -487,6 +509,7 @@ fn main() -> ExitCode {
                 .build()
                 .await
                 .map_err(|e| format!("cannot own {BUS_NAME}: {e}"))?;
+            thread::spawn(recover);
             std::future::pending::<()>().await;
             Ok(())
         }),
@@ -526,5 +549,18 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_policy_overrides_recent_handshake() {
+        assert_eq!(health("policy: missing\ntunnel: connected (handshake 2s ago)"), "broken");
+        assert_eq!(health("tunnel: up, last handshake 200s ago"), "stale");
+        assert_eq!(health("paired: no"), "unpaired");
+        assert_eq!(health(""), "unknown");
     }
 }

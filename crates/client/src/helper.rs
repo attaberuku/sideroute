@@ -236,6 +236,13 @@ table inet {NFT_TABLE} {{
 }
 
 fn setup_interface(c: &PairResponse, endpoint: (Ipv4Addr, u16)) -> Result<(), String> {
+    let routes = run("ip", &["-4", "route", "show", "table", "all"])?;
+    if routes.lines().any(|line| {
+        line.contains(&format!(" table {TABLE} ")) && !line.contains(&format!("dev {IFACE} "))
+            && !line.starts_with("unreachable default ")
+    }) {
+        return Err(format!("routing table {TABLE} is used by another network"));
+    }
     if !link_exists() {
         run("ip", &["link", "add", IFACE, "type", "wireguard"]).map_err(|e| format!("{e}\nis the wireguard kernel module available?"))?;
     }
@@ -282,6 +289,9 @@ fn up(extra_cgroup: Option<String>) -> Result<(), String> {
     let endpoint = endpoint_v4(&c)?;
 
     let mut cgroups = tunnel_cgroups();
+    if let Some(uid) = sudo_uid().or_else(|| env::var("PKEXEC_UID").ok()?.parse().ok()) {
+        cgroups.retain(|p| *p == sideroute_client::tunnel_cgroup(uid));
+    }
     if let Some(p) = extra_cgroup {
         let p = p.trim_start_matches('/').to_string();
         if !valid_cgroup(&p) {
@@ -484,25 +494,26 @@ fn pair(code: Option<&String>) -> Result<(), String> {
 
     // a previous WARP registration is replaced either way
     let old_warp: Option<warp::Account> = fs::read(warp_path()).ok().and_then(|r| serde_json::from_slice(&r).ok());
-    let mut resp = match parsed {
+    let (mut resp, registration) = match parsed {
         Some(code) => {
             let name = fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).unwrap_or_default();
             let r = request_pairing(&code, &public, &name)?;
-            validate(&r)?;
-            let _ = fs::remove_file(warp_path());
-            r
+            (r, None)
         }
         None => {
             let (r, account) = warp_register(&public)?;
-            validate(&r)?;
-            let mut j = serde_json::to_vec_pretty(&account).map_err(|e| e.to_string())?;
-            j.push(b'\n');
-            write_private(&warp_path(), &j)?;
-            r
+            (r, Some(account))
         }
     };
     validate(&resp)?;
     save_config(&resp)?;
+    if let Some(account) = registration {
+        let mut j = serde_json::to_vec_pretty(&account).map_err(|e| e.to_string())?;
+        j.push(b'\n');
+        write_private(&warp_path(), &j)?;
+    } else if warp_path().exists() {
+        fs::remove_file(warp_path()).map_err(|e| e.to_string())?;
+    }
     if let Some(old) = old_warp {
         let _ = warp_delete(&old);
     }
@@ -572,6 +583,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     } else if args.get(1).is_some_and(|a| a != "status" && a != "kill-sockets") {
+        if args.get(1).is_some_and(|a| a == "down") && !dir.exists() {
+            return ExitCode::SUCCESS;
+        }
         eprintln!("not paired");
         return ExitCode::FAILURE;
     }

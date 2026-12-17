@@ -33,7 +33,7 @@ class Desktop(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Sideroute")
-        self.resize(510, 560)
+        self.resize(510, 610)
         icon = QIcon(str(Path(__file__).with_name("sideroute.svg")))
         self.setWindowIcon(icon)
         self.tray = QSystemTrayIcon(icon, self)
@@ -66,7 +66,7 @@ class Desktop(QWidget):
         header.addLayout(titles, 1)
         layout.addLayout(header)
         self.active = QListWidget()
-        self.active.setMaximumHeight(100)
+        self.active.setMaximumHeight(86)
         self.active_title = QLabel(EMPTY)
         self.active_title.setObjectName("section")
         layout.addWidget(self.active_title)
@@ -146,6 +146,7 @@ class Desktop(QWidget):
         provider = "Cloudflare WARP" if state["warp"] else t("My server", "Sunucum")
         status = {
             "unknown": t("Helper unavailable", "Yardımcıya ulaşılamıyor"),
+            "broken": t("Routing interrupted", "Yönlendirme kesildi"),
             "unpaired": t("Not set up", "Kurulmadı"),
             "down": t("Ready", "Hazır") + " · " + provider,
             "waiting": t("Waiting for handshake", "Bağlantı bekleniyor") + " · " + provider,
@@ -158,6 +159,7 @@ class Desktop(QWidget):
             return
         self.state = state
         self.menu.clear()
+        self.menu.addAction(t("Open Sideroute", "Sideroute’u aç"), self.present)
         self.menu.addAction(status, self.present)
         self.menu.addSeparator()
         for active, view in [(True, self.active), (False, self.available)]:
@@ -257,6 +259,8 @@ class Desktop(QWidget):
 
 def main():
     app = QApplication(sys.argv)
+    app.setApplicationName("Sideroute")
+    app.setDesktopFileName("sideroute")
     app.setQuitOnLastWindowClosed(False)
     bus = QDBusConnection.sessionBus()
     stopping = "--stop" in sys.argv
