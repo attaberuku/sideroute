@@ -53,8 +53,8 @@ The tunnel can end at:
 | | |
 |---|---|
 | **Windows 10/11** | Download **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)** and run it. Choose *Cloudflare WARP* or paste your server's code, then *Install*. |
-| **Linux** | `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/client/install.sh \| bash` <br>Enter your password. WARP is set up automatically. |
-| **Own server** (optional) | On a Debian/Ubuntu VPS: `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/server/install.sh \| sudo bash` <br>It prints the pairing code (and a QR code). |
+| **Linux** | `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh \| bash` <br>Enter your password. WARP is set up automatically. |
+| **Own server** (optional) | On a Debian/Ubuntu VPS: `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh \| sudo bash` <br>It prints the pairing code (and a QR code). |
 
 Then:
 
@@ -150,6 +150,10 @@ sideroute report              # masked connectivity report
 sideroute uninstall           # remove the client, local keys and pairing
 ```
 
+The Linux and server commands require a release with `install-client.sh` and `install-server.sh`.
+Version 0.1.0 predates those assets. Each installer downloads its own tag’s package and checksum
+list, even if a newer version appears during installation.
+
 The installer targets writable Debian 12+, Ubuntu 24.04+, current Fedora, Arch and openSUSE Tumbleweed systems with systemd,
 cgroup v2, sudo and a graphical polkit agent (x86_64 or aarch64). It installs distribution packages
 including PyQt6. The client has one machine-wide key, interface and firewall policy, so only one
@@ -171,10 +175,9 @@ not be detected. Moving an executable can require selecting it again.
 
 **New launches can connect directly before Sideroute moves them.** The user service listens for
 new systemd units and checks again every four seconds for missed launches.
-In an Ubuntu 24.04 VM, Firefox menu launches took 56 and 95 ms on GNOME and 28 ms on Plasma
-from process start to joining the tunnel (10 ms clock resolution). These are observations, not a
-time limit. Sideroute tries to close
-established public TCP and UDP connections after the move. This cannot undo traffic already sent
+In an Ubuntu 24.04 VM, Firefox menu launches took 56–95 ms on GNOME and 28–57 ms on Plasma
+from process start to joining the tunnel (10 ms clock resolution). Delays can be longer.
+Sideroute tries to close established public TCP and UDP connections after the move. This cannot undo traffic already sent
 or reliably close every socket. For first-connection protection, fully exit the program and start
 it with `sideroute run COMMAND` so it inherits the tunnel from the start.
 

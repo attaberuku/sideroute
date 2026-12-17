@@ -182,7 +182,7 @@ fn pair(paths: &Paths, args: &[String]) -> Result<(), String> {
     }
     println!("Pairing code (single use, valid for {ttl_min} minutes):\n\n    {code}\n");
     println!("Linux: open Sideroute → Pair with my server, then paste the code.");
-    println!("Install without WARP: curl -fsSL https://raw.githubusercontent.com/{REPO}/main/client/install.sh | bash -s -- --no-pair");
+    println!("Install without WARP: curl -fsSL https://github.com/{REPO}/releases/latest/download/install-client.sh | bash -s -- --no-pair");
     Ok(())
 }
 

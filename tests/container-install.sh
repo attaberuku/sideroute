@@ -33,13 +33,14 @@ set -eu
 cp "/tmp/fixture/${4##*/}" "$3"
 EOF
 chmod +x curl
+sed 's/^RELEASE_TAG=""$/RELEASE_TAG="v0-ci"/' /work/client/install.sh >install-client.sh
 command -v tar >/dev/null || { if command -v dnf; then dnf install -y tar gzip; else zypper --non-interactive install tar gzip; fi; }
 tar czf sideroute-linux-x86_64.tar.gz sideroute-linux-x86_64
 sha256sum *.tar.gz >SHA256SUMS
 sudo -Hu tester bash -ec '
     export PATH="/tmp/fixture:/usr/local/bin:$PATH"
-    bash -s -- --no-pair < /work/client/install.sh
-    bash -s -- --no-pair < /work/client/install.sh
+    bash -s -- --no-pair < /tmp/fixture/install-client.sh
+    bash -s -- --no-pair < /tmp/fixture/install-client.sh
     test -f "$HOME/.config/autostart/sideroute.desktop"
     QT_QPA_PLATFORM=offscreen /usr/bin/python3 -I /usr/local/share/sideroute/desktop.py --stop
     bash /usr/local/share/sideroute/install.sh --uninstall --purge

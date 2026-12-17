@@ -15,20 +15,17 @@ systemctl --user show-environment >/dev/null
 # Reproduce a normal root-owned desktop hierarchy before installing sudo rules.
 sudo chown root:root /usr/local /usr/local/bin /usr/local/share
 sudo chmod go-w /usr/local /usr/local/bin /usr/local/share
-# Exercise the release path with a local archive and the real checksum verifier.
+source tests/release-fixture.sh
 mkdir -p /tmp/fixture
-cat >/tmp/fixture/curl <<'EOF'
-#!/bin/bash
-set -eu
-[[ $1 == -fsSL && $2 == -o ]]
-cp "$PWD/dist/${4##*/}" "$3"
-EOF
-chmod +x /tmp/fixture/curl
-install_client() { PATH="/tmp/fixture:$PATH" bash -s -- --no-pair < client/install.sh; }
+install_client() { curl -fsSL "$latest/install-client.sh" | bash -s -- --no-pair; }
 # Corruption must stop before installing anything.
 cp dist/SHA256SUMS /tmp/checksums
 sed -i 's/^[0-9a-f]\{64\}/0000000000000000000000000000000000000000000000000000000000000000/' dist/SHA256SUMS
-if install_client; then exit 1; fi
+printf '#!/bin/sh\ntouch /tmp/fixture/asked-for-sudo\nexit 1\n' >/tmp/fixture/sudo
+chmod +x /tmp/fixture/sudo
+if PATH="/tmp/fixture:$PATH" install_client; then exit 1; fi
+test ! -e /tmp/fixture/asked-for-sudo
+rm /tmp/fixture/sudo
 test ! -e /usr/local/bin/sideroute-helper
 mv /tmp/checksums dist/SHA256SUMS
 install_client
@@ -98,6 +95,7 @@ cat >/tmp/fixture/curl <<'EOF'
 #!/bin/sh
 printf 'ip=192.0.2.123\nwarp=off\n'
 EOF
+chmod +x /tmp/fixture/curl
 PATH="/tmp/fixture:$PATH" sideroute report >/tmp/report
 grep -q "Same exit IP: true" /tmp/report
 if grep -Eq '192\.0\.2|127\.0\.0|10\.77\.' /tmp/report; then exit 1; fi
@@ -133,7 +131,7 @@ sudo test ! -e "/etc/sudoers.d/sideroute-uid-$(id -u)"
 
 # Separate client config and distinct interface so both ends can share a runner.
 server_install() {
-    sudo bash server/install.sh --binary target/debug/sideroute-server --endpoint 127.0.0.1 --interface sr-server --no-pair
+    curl -fsSL "$latest/install-server.sh" | sudo bash -s -- --endpoint 127.0.0.1 --interface sr-server --no-pair
 }
 server_install
 server_install

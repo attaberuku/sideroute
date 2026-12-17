@@ -54,8 +54,8 @@ Tünelin çıkış noktası iki yerden biri olabilir:
 | | |
 |---|---|
 | **Windows 10/11** | **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)**'yi indir ve çalıştır. *Cloudflare WARP*'ı seç ya da sunucunun kodunu yapıştır, sonra *Kur*. |
-| **Linux** | `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/client/install.sh \| bash` <br>Parolanı gir. WARP otomatik olarak kurulur. |
-| **Kendi sunucun** (isteğe bağlı) | Debian/Ubuntu bir VPS'te: `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/server/install.sh \| sudo bash` <br>Eşleştirme kodunu (ve QR kodunu) yazdırır. |
+| **Linux** | `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh \| bash` <br>Parolanı gir. WARP otomatik olarak kurulur. |
+| **Kendi sunucun** (isteğe bağlı) | Debian/Ubuntu bir VPS'te: `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh \| sudo bash` <br>Eşleştirme kodunu (ve QR kodunu) yazdırır. |
 
 Sonra:
 
@@ -152,6 +152,10 @@ sideroute report              # IP adresleri gizlenmiş bağlantı raporu
 sideroute uninstall           # istemciyi, yerel anahtarları ve eşleştirmeyi kaldır
 ```
 
+Linux ve sunucu komutları için `install-client.sh` ve `install-server.sh` dosyalarını içeren bir
+sürüm gerekir. 0.1.0 sürümünde bu dosyalar yoktur. Kurulum sırasında yeni bir sürüm çıksa
+bile kurucu, kendi sürüm etiketine ait paketi ve sağlama toplamlarını indirir.
+
 Kurucu, systemd, cgroup v2, sudo ve grafik polkit aracısı bulunan, yazılabilir Debian 12+, Ubuntu 24.04+,
 güncel Fedora, Arch ve openSUSE Tumbleweed sistemlerini hedefler (x86_64 veya aarch64). PyQt6 dahil gerekli
 dağıtım paketlerini kurar. Anahtar, ağ arayüzü ve güvenlik duvarı kuralları bilgisayarda ortak
@@ -173,9 +177,8 @@ programlar ve harici yardımcılar algılanmayabilir. Dosyayı taşırsan tekrar
 **Yeniden açılan program tünele taşınmadan önce doğrudan bağlanabilir.** Kullanıcı servisi yeni
 systemd birimlerini dinler ve kaçırdığı açılışları dört saniyede bir denetler. Ubuntu 24.04 sanal
 makinesinde menüden açılan Firefox’un süreç başlangıcından tünele taşınmasına kadar GNOME’da
-56 ve 95 ms, Plasma’da 28 ms geçti (saat çözünürlüğü 10 ms). Bu ölçümler üst sınır değildir.
-Taşıma sonrasında
-internete açık TCP ve UDP bağlantılarını kapatmayı dener. Gönderilmiş veriler geri alınamaz ve
+56–95 ms, Plasma’da 28–57 ms geçti (saat çözünürlüğü 10 ms). Bu ölçümler üst sınır değildir.
+Taşıma sonrasında internete açık TCP ve UDP bağlantılarını kapatmayı dener. Gönderilmiş veriler geri alınamaz ve
 bazı bağlantılar açık kalabilir. İlk bağlantıdan itibaren tüneli kullanmak için programı tamamen
 kapatıp `sideroute run KOMUT` ile başlat.
 
