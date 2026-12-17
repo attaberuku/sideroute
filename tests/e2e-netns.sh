@@ -111,12 +111,13 @@ check "re-running up does not duplicate rules" "$n1" "$n2"
 in_srv "${SRVENV[@]}" "$BIN/sideroute-server" serve </dev/null >/dev/null 2>"$T/serve.log" & PIDS+=($!)
 sleep 0.5
 CODE=$(in_srv "${SRVENV[@]}" "$BIN/sideroute-server" pair --no-qr | grep -o 'sr1:[^ ]*' | head -1)
-[[ "$CODE" == sr1:*@203.0.113.2:51821 ]] && ok "pairing code issued" || bad "pairing code: $CODE"
+[[ "$CODE" == sr1:*@203.0.113.2:51821 ]] && ok "pairing code issued" || bad "pairing code format"
 
 # ---- client ---------------------------------------------------------------------------------------
 echo "client:"
 export SIDEROUTE_CONFIG_DIR="$T/cli-etc"
 H="$BIN/sideroute-helper"
+initial_rpf=$(cat /proc/sys/net/ipv4/conf/all/rp_filter)
 
 # a code with a wrong certificate fingerprint must be refused before anything is sent
 WRONG=$(sed -E 's/^(sr1:[A-Z2-7]+:)[A-Z2-7]{26}/\1AAAAAAAAAAAAAAAAAAAAAAAAAA/' <<<"$CODE")
@@ -165,6 +166,15 @@ grep -q "closed 1" <<<"$("$H" kill-sockets "$CONN" $(pgrep -P "$CONN" || true))"
 wait "$CONN" || true
 grep -q -e closed -e "error" "$T/conn.out" && ok "app saw its connection end" || bad "connection state: $(cat "$T/conn.out")"
 
+# Even if another VPN removes the policy rule, the independent postrouting
+# check must drop marked packets before they reach the physical interface.
+ip -4 rule del priority 1074 fwmark 0x6174 lookup 7174
+check "policy removed: no direct fallback" unreachable "$(web tun)"
+check "policy removed: direct apps unaffected" 192.0.2.2 "$(web direct)"
+"$H" up --cgroup "$CG/tun" >/dev/null
+check "policy restored after network change" 203.0.113.2 "$(web tun)"
+check "no global rp_filter change" "$initial_rpf" "$(cat /proc/sys/net/ipv4/conf/all/rp_filter)"
+
 # kill switch: without the interface, tunneled traffic fails instead of going direct
 ip link del sroute0
 check "kill switch: no leak when the tunnel is gone" unreachable "$(web tun)"
@@ -176,9 +186,12 @@ check "tunnel restored" 203.0.113.2 "$(web tun)"
 echo "server management:"
 in_srv "${SRVENV[@]}" "$BIN/sideroute-server" list | grep -q '10\.77\.0\.2' && ok "device listed" || bad "list"
 in_srv "${SRVENV[@]}" "$BIN/sideroute-server" status | grep -q "1 paired" && ok "status" || bad "status"
-# the tunnel may not be used to reach the server's private networks
-check "private networks behind the server are blocked" unreachable \
-    "$(in_cg tun curl -s --max-time 2 http://10.77.0.1:1/ >/dev/null 2>&1; in_cg tun curl -s --max-time 2 http://172.16.0.1:1/ || echo unreachable)"
+# LAN destinations normally bypass the tunnel. Check server rule ordering
+# directly, including every subnet that iptables used to expand from one rule.
+in_srv iptables -w -S FORWARD | awk '
+/-i sroute0 .*REJECT/ {deny++}
+/-i sroute0 .*ACCEPT/ {exit !(deny >= 6)}
+' && ok "private networks rejected before forward accept" || bad "server isolation"
 in_srv "${SRVENV[@]}" "$BIN/sideroute-server" revoke 10.77.0.2 >/dev/null && ok "revoked"
 check "revoked device cannot connect" unreachable "$(web tun)"
 in_srv "${SRVENV[@]}" "$BIN/sideroute-server" down >/dev/null
@@ -186,6 +199,10 @@ n=$(in_srv iptables -w -S | grep -c 'sideroute' || true)
 check "server down removes its firewall rules" 0 "$n"
 
 "$H" down >/dev/null
+"$H" down >/dev/null
+ip link add sroute0 type dummy
+if "$H" down 2>/dev/null; then bad "removed unrelated interface"; else ok "unrelated interface preserved"; fi
+ip link del sroute0
 nft list table inet sideroute >/dev/null 2>&1 && bad "client rules left behind" || ok "client down removes rules"
 
 echo

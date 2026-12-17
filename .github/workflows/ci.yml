@@ -11,7 +11,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --locked --workspace
       - run: cargo test --locked --workspace
-      - run: bash -n server/install.sh client/install.sh tests/*.sh scripts/*.sh
+      - run: for file in server/install.sh client/install.sh tests/*.sh scripts/*.sh; do bash -n "$file"; done
+      - name: Stage local client release
+        run: |
+          mkdir -p dist/sideroute-linux-x86_64/share
+          cp -r client/* dist/sideroute-linux-x86_64/share/
+          cp target/debug/sideroute{,-helper} dist/sideroute-linux-x86_64/
+          cd dist
+          tar czf sideroute-linux-x86_64.tar.gz sideroute-linux-x86_64
+          sha256sum *.tar.gz >SHA256SUMS
+      - run: bash tests/linux-install.sh
+  dependencies:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debian:stable, fedora:latest, archlinux:base, opensuse/tumbleweed:latest]
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker run --rm -v "$PWD:/work:ro" "${{ matrix.image }}" bash /work/tests/container-install.sh
   windows:
     runs-on: windows-2022
     steps:

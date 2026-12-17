@@ -91,7 +91,9 @@ impl Config {
         let raw = fs::read(paths.config()).map_err(|e| {
             format!("{}: {e} (run: sideroute-server init)", paths.config().display())
         })?;
-        serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", paths.config().display()))
+        let config: Config = serde_json::from_slice(&raw).map_err(|e| format!("{}: {e}", paths.config().display()))?;
+        config.validate()?;
+        Ok(config)
     }
 
     pub fn save(&self, paths: &Paths) -> Result<(), String> {
@@ -115,6 +117,9 @@ impl Config {
         let h = &self.endpoint_host;
         if h.is_empty() || !h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':')) {
             return Err(format!("invalid endpoint '{h}'"));
+        }
+        if self.dns.is_empty() || self.persistent_keepalive > 600 {
+            return Err("missing DNS server or invalid keepalive".into());
         }
         for d in &self.dns {
             d.parse::<Ipv4Addr>().map_err(|_| format!("invalid DNS server '{d}' (IPv4 only)"))?;

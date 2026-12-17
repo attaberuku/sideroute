@@ -92,12 +92,13 @@ fn all_pids() -> Vec<u32> {
 /// cgroups of their own.
 fn app_processes(pid: u32) -> Vec<u32> {
     let root = app_root();
-    let in_apps = |p: u32| cgroup_of(p).map(|c| c.starts_with(&root)).unwrap_or(false);
+    let me = uid();
+    let in_apps = |p: u32| fs::metadata(format!("/proc/{p}")).is_ok_and(|m| m.uid() == me) && cgroup_of(p).map(|c| c.starts_with(&root)).unwrap_or(false);
     let parents: HashMap<u32, u32> = all_pids().into_iter().filter_map(|p| Some((p, parent(p)?))).collect();
 
     let mut top = pid;
     while let Some(&pp) = parents.get(&top) {
-        if pp <= 1 || !in_apps(pp) || comm(pp) == "systemd" {
+        if pp <= 1 || !in_apps(pp) || matches!(comm(pp).as_str(), "systemd" | "plasmashell" | "gnome-shell" | "klauncher" | "kdeinit5" | "konsole" | "bash" | "zsh" | "fish") {
             break;
         }
         top = pp;
@@ -120,7 +121,9 @@ fn app_processes(pid: u32) -> Vec<u32> {
         .filter(|c| c.starts_with(&root) && !c.ends_with(HOLDER))
         .collect();
     for c in &cgroups {
-        set.extend(procs(c));
+        if !procs(c).iter().any(|&p| matches!(comm(p).as_str(), "konsole" | "bash" | "fish" | "zsh" | "gnome-terminal-" | "kitty")) {
+            set.extend(procs(c));
+        }
     }
     let mut v: Vec<u32> = set.into_iter().filter(|&p| in_apps(p)).collect();
     v.sort_unstable();
@@ -181,6 +184,7 @@ impl Service {
             }
             thread::sleep(Duration::from_millis(100));
         }
+        if !path.is_dir() { return Err("tunnel slice did not start".into()); }
         helper(&["up"]).map(|_| ())
     }
 
@@ -196,7 +200,15 @@ impl Service {
             ("Description", Value::from(description.as_str())),
         ];
         let aux: Vec<(&str, Vec<(&str, Value)>)> = vec![];
-        self.systemd("StartTransientUnit", &(unit.as_str(), "fail", props, aux)).await
+        self.systemd("StartTransientUnit", &(unit.as_str(), "fail", props, aux)).await?;
+        // StartTransientUnit returns a job path before the PIDs have moved.
+        for _ in 0..60 {
+            if pids.iter().all(|&p| cgroup_of(p).map_or(true, |c| c.ends_with(&unit))) {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        Err(zbus::Error::Failure("systemd could not move all processes; check the application sandbox".into()))
     }
 
     fn kill_sockets(pids: &[u32]) {
@@ -211,11 +223,12 @@ impl Service {
     async fn toggle_pid(&self, pid: u32) -> Result<&'static str, String> {
         let cg = cgroup_of(pid)?;
         let name = comm(pid);
-        if !cg.starts_with(&app_root()) {
+        if !cg.starts_with(&app_root()) || cg.ends_with(HOLDER) || !fs::metadata(format!("/proc/{pid}")).is_ok_and(|m| m.uid() == uid()) {
             notify("Sideroute", &format!("{name} is not an app (system or session process); not moved."), "dialog-warning");
             return Ok("rejected");
         }
         let pids = app_processes(pid);
+        if !pids.contains(&pid) { return Err("program exited".into()); }
         if in_tunnel(&cg) {
             self.move_to(&pids, "app.slice", &name).await.map_err(|e| e.to_string())?;
             Self::kill_sockets(&pids);
@@ -264,8 +277,12 @@ impl Service {
     /// Moves every app back out and stops the tunnel.
     async fn disable_all(&self) -> String {
         let pids = tunneled();
-        if !pids.is_empty() {
-            if let Err(e) = self.move_to(&pids, "app.slice", "restored").await {
+        let mut groups = BTreeMap::<String, Vec<u32>>::new();
+        for p in pids {
+            if let Ok(cg) = cgroup_of(p) { groups.entry(cg).or_default().push(p); }
+        }
+        for pids in groups.into_values() {
+            if let Err(e) = self.move_to(&pids, "app.slice", &comm(pids[0])).await {
                 return format!("error: {e}");
             }
             Self::kill_sockets(&pids);
@@ -346,12 +363,111 @@ fn pair(code: Option<&String>) -> Result<(), String> {
     if ch.wait().map_err(|e| e.to_string())?.success() { Ok(()) } else { Err("pairing failed".into()) }
 }
 
+/// One entry per scope, preferring its oldest process. Only offer user
+/// applications, never arbitrary user services or the slice holder.
+fn programs() -> (Vec<(String, u32)>, Vec<(String, u32)>) {
+    let root = app_root();
+    let me = uid();
+    let mut scopes = HashMap::<String, u32>::new();
+    for pid in all_pids() {
+        if !fs::metadata(format!("/proc/{pid}")).is_ok_and(|m| m.uid() == me) {
+            continue;
+        }
+        let Ok(path) = cgroup_of(pid) else { continue };
+        let Some(relative) = path.strip_prefix(&root) else { continue };
+        let Some(unit) = relative.split('/').find(|u| u.ends_with(".scope") || u.ends_with(".service")) else { continue };
+        if unit == HOLDER || (unit.ends_with(".service") && !unit.starts_with("app-") && !in_tunnel(&path)) {
+            continue;
+        }
+        let scope = path[..path.find(unit).unwrap() + unit.len()].to_string();
+        scopes.entry(scope).and_modify(|old| *old = (*old).min(pid)).or_insert(pid);
+    }
+    let (mut active, mut available) = (vec![], vec![]);
+    for (scope, pid) in scopes {
+        let name = comm(pid).replace(char::is_control, "");
+        if in_tunnel(&scope) {
+            active.push((name, pid));
+        } else if !matches!(name.as_str(), "sideroute" | "plasmashell" | "gnome-shell" | "kwin_wayland" | "kwin_x11")
+            && !fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap_or_default().contains("/usr/local/share/sideroute/desktop.py")
+        {
+            available.push((name, pid));
+        }
+    }
+    active.sort();
+    available.sort();
+    (active, available)
+}
+
+fn health(s: &str) -> &'static str {
+    if s.contains("paired: no") { "unpaired" }
+    else if s.contains("tunnel: down") { "down" }
+    else if s.contains("tunnel: connected") { "connected" }
+    else if s.contains("last handshake") { "stale" }
+    else if s.contains("no handshake") { "waiting" }
+    else { "unknown" }
+}
+
+fn desktop_state() -> Result<(), String> {
+    let s = helper(&["status"]).unwrap_or_default();
+    let (active, available) = programs();
+    println!("{}", serde_json::json!({
+        "health": health(&s), "warp": s.contains("Cloudflare WARP"), "active": active, "available": available
+    }));
+    Ok(())
+}
+
+/// Keep arbitrary response text, addresses, process names and command errors out of reports.
+fn trace(tunnel: bool) -> Option<(std::net::Ipv4Addr, bool)> {
+    let mut cmd = if tunnel {
+        let mut cmd = Command::new("systemd-run");
+        cmd.args(["--user", "--scope", "--quiet", "--collect", &format!("--slice={SLICE}"), "--", "curl"]);
+        cmd
+    } else {
+        Command::new("curl")
+    };
+    let out = cmd.args(["-q", "-4fsS", "--noproxy", "*", "--max-time", "8", "--max-filesize", "8192",
+                        "https://www.cloudflare.com/cdn-cgi/trace"]).output().ok()?;
+    if !out.status.success() { return None; }
+    let s = String::from_utf8(out.stdout).ok()?;
+    let ip = s.lines().find_map(|l| l.strip_prefix("ip="))?.parse().ok()?;
+    Some((ip, s.lines().any(|l| matches!(l, "warp=on" | "warp=plus"))))
+}
+
+fn report() -> Result<(), String> {
+    let s = helper(&["status"]).unwrap_or_default();
+    let provider = if s.contains("Cloudflare WARP") { "WARP" } else if s.contains("paired: yes") { "server" } else { "unknown" };
+    println!("Sideroute {} · Linux · {}\nProvider: {provider}\nTunnel: {}", env!("CARGO_PKG_VERSION"), env::consts::ARCH, health(&s));
+    for line in s.lines().filter(|l| l.starts_with("traffic:") || l.starts_with("policy:")) {
+        println!("{line}");
+    }
+    println!("Tunneled processes: {}", tunneled().len());
+    let resolved = fs::read_to_string("/etc/nsswitch.conf").unwrap_or_default().lines()
+        .any(|l| l.starts_with("hosts:") && l.split_whitespace().any(|w| w == "resolve"));
+    println!("NSS resolve module configured: {resolved} (system lookups may bypass tunnel)");
+    let describe = |r: Option<(std::net::Ipv4Addr, bool)>| match r {
+        Some((_, warp)) => format!("OK, IP masked, WARP={warp}"),
+        None => "no answer".into(),
+    };
+    let direct = trace(false);
+    println!("Direct HTTPS: {}", describe(direct));
+    if s.contains("policy: installed") && Path::new("/sys/fs/cgroup").join(tunnel_cgroup(uid())).exists() {
+        let via = trace(true);
+        println!("Tunnel HTTPS: {}", describe(via));
+        if let (Some((a, _)), Some((b, _))) = (direct, via) {
+            println!("Same exit IP: {}", a == b);
+        }
+    } else {
+        println!("Tunnel HTTPS: skipped (route a program first)");
+    }
+    Ok(())
+}
+
 fn usage() -> ExitCode {
     eprintln!(
         "usage: sideroute <command>\n\n\
          \x20 toggle <PID|NAME>   move a running app into the tunnel, or back out\n\
          \x20 run <COMMAND...>    start a program inside the tunnel\n\
-         \x20 status              tunnel state and tunneled apps\n\
+         \x20 status              tunnel state and tunneled apps\n\x20 report              private troubleshooting report\n\x20 uninstall           remove the client and pairing\n\
          \x20 off                 move every app back out and stop the tunnel\n\
          \x20 pair [CODE|warp]    pair with your server, or use Cloudflare WARP (no server)\n\
          \x20 daemon              D-Bus service (started automatically)"
@@ -377,7 +493,7 @@ fn main() -> ExitCode {
         Some("toggle") => match args.get(2) {
             Some(a) => find_pid(a).and_then(|p| call("Toggle", Some(p as i32))).and_then(|r| {
                 println!("{r}");
-                if r.starts_with("error") { Err("toggle failed".into()) } else { Ok(()) }
+                if r == "rejected" || r.starts_with("error") { Err("toggle failed".into()) } else { Ok(()) }
             }),
             None => return usage(),
         },
@@ -393,6 +509,9 @@ fn main() -> ExitCode {
             Err(e) => Err(e),
         },
         Some("status") => status(),
+        Some("desktop-state") => desktop_state(),
+        Some("report") => report(),
+        Some("uninstall") => Err(Command::new("bash").args(["/usr/local/share/sideroute/install.sh", "--uninstall", "--purge"]).exec().to_string()),
         Some("off") => call("DisableAll", None).and_then(|r| if r == "ok" { Ok(()) } else { Err(r) }),
         Some("pair") => pair(args.get(2)),
         Some("version" | "--version") => {

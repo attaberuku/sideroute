@@ -106,11 +106,11 @@ fn validate(c: &PairResponse) -> Result<(), String> {
     }
     let (host, port) = c.endpoint.rsplit_once(':').ok_or("server sent an invalid endpoint")?;
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    if host.is_empty() || !host.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | ':')) || port.parse::<u16>().is_err() {
+    if host.is_empty() || !host.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | ':')) || port.parse::<u16>().unwrap_or(0) == 0 || host.contains(':') || host.len() > 253 {
         return bad("endpoint");
     }
     let (a, l) = c.client_address.split_once('/').ok_or("server sent an invalid address")?;
-    if a.parse::<Ipv4Addr>().is_err() || !l.parse::<u8>().is_ok_and(|l| l <= 32) {
+    if !a.parse::<Ipv4Addr>().is_ok_and(|ip| !ip.is_loopback() && !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast()) || l != "32" || c.allowed_ips != ["0.0.0.0/0"] {
         return bad("address");
     }
     if c.dns.is_empty() || c.dns.iter().any(|d| d.parse::<Ipv4Addr>().is_err()) {
@@ -206,11 +206,18 @@ table inet {NFT_TABLE} {{
         type route hook output priority mangle; policy accept;
         # WireGuard keeps the app's socket on the encrypted packet; never mark the tunnel's own
         # traffic to the server or it would be routed back into the tunnel (loop).
-        ip daddr {ep_ip} udp dport {ep_port} return
+        meta mark 0x6175 ip daddr {ep_ip} udp dport {ep_port} return
+        meta mark 0x6175 return
 {mark}    }}
     chain dns_redirect {{
         type nat hook output priority dstnat; policy accept;
+        meta mark 0x6175 return
 {dnat}    }}
+    chain guard {{
+        type filter hook postrouting priority 110; policy accept;
+        meta mark 0x6175 return
+        meta mark {MARK:#x} oifname != "{IFACE}" drop
+    }}
     chain block_ipv6 {{
         type filter hook output priority filter; policy accept;
         # the tunnel is IPv4 only; refuse IPv6 so apps fall back to IPv4 instead of leaking
@@ -240,10 +247,15 @@ fn setup_interface(c: &PairResponse, endpoint: (Ipv4Addr, u16)) -> Result<(), St
     run(
         "wg",
         &[
-            "set", IFACE, "private-key", &key.to_string_lossy(), "peer", &c.server_public_key, "endpoint", &ep,
+            "set", IFACE, "fwmark", "0x6175", "private-key", &key.to_string_lossy(), "peer", &c.server_public_key, "endpoint", &ep,
             "allowed-ips", &c.allowed_ips.join(","), "persistent-keepalive", &c.persistent_keepalive.to_string(),
         ],
     )?;
+    for line in run("ip", &["-4", "-o", "address", "show", "dev", IFACE])?.lines() {
+        if let Some(addr) = line.split_whitespace().nth(3).filter(|a| *a != c.client_address) {
+            run("ip", &["address", "del", addr, "dev", IFACE])?;
+        }
+    }
     run("ip", &["address", "replace", &c.client_address, "dev", IFACE])?;
     run("ip", &["link", "set", IFACE, "mtu", &c.mtu.to_string(), "up"])?;
     let table = TABLE.to_string();
@@ -254,14 +266,11 @@ fn setup_interface(c: &PairResponse, endpoint: (Ipv4Addr, u16)) -> Result<(), St
     if !run("ip", &["-4", "rule", "show"])?.contains(&rule) {
         run("ip", &["-4", "rule", "add", "fwmark", &format!("{MARK:#x}"), "lookup", &table, "priority", &RULE_PRIORITY.to_string()])?;
     }
-    sysctl("net/ipv4/conf/all/src_valid_mark", "1")?;
+
     sysctl(&format!("net/ipv4/conf/{IFACE}/rp_filter"), "2")?;
     // DNS to 127.0.0.53 is redirected into the tunnel; packets with a 127.0.0.1 source may only
     // leave through an interface that allows it (enabled on the tunnel interface only)
     sysctl(&format!("net/ipv4/conf/{IFACE}/route_localnet"), "1")?;
-    if fs::read_to_string("/proc/sys/net/ipv4/conf/all/rp_filter").is_ok_and(|v| v.trim() == "1") {
-        sysctl("net/ipv4/conf/all/rp_filter", "2")?;
-    }
     Ok(())
 }
 
@@ -271,7 +280,7 @@ fn up(extra_cgroup: Option<String>) -> Result<(), String> {
         return Err("private key missing; pair again (sideroute pair)".into());
     }
     let endpoint = endpoint_v4(&c)?;
-    setup_interface(&c, endpoint)?;
+
     let mut cgroups = tunnel_cgroups();
     if let Some(p) = extra_cgroup {
         let p = p.trim_start_matches('/').to_string();
@@ -280,34 +289,39 @@ fn up(extra_cgroup: Option<String>) -> Result<(), String> {
         }
         cgroups.push(p);
     }
+    if let Some(uid) = sudo_uid() {
+        if !cgroups.contains(&sideroute_client::tunnel_cgroup(uid)) {
+            return Err("start the user tunnel slice first".into());
+        }
+    }
+    setup_interface(&c, endpoint)?;
     run_stdin("nft", &["-f", "-"], nft_ruleset(&c, endpoint, &cgroups).as_bytes())?;
     println!("up: {IFACE} -> {}:{} ({} tunnel group(s))", endpoint.0, endpoint.1, cgroups.len());
     Ok(())
 }
 
-fn down_quiet() {
-    let _ = run("nft", &["delete", "table", "inet", NFT_TABLE]);
-    let rule = format!("fwmark {MARK:#x} lookup {TABLE}");
-    while run("ip", &["-4", "rule", "show"]).is_ok_and(|r| r.contains(&rule)) {
-        if run("ip", &["-4", "rule", "del", "fwmark", &format!("{MARK:#x}"), "lookup", &TABLE.to_string()]).is_err() {
-            break;
+fn down() -> Result<(), String> {
+    // The holder is harmless. Other live scopes must retain their kill switch,
+    // even if a second session requests teardown.
+    for group in tunnel_cgroups() {
+        let dir = fs::read_dir(format!("/sys/fs/cgroup/{group}")).map_err(|e| e.to_string())?;
+        for entry in dir.flatten() {
+            if entry.path().is_dir() && entry.file_name() != sideroute_client::HOLDER
+                && fs::read_to_string(entry.path().join("cgroup.events")).is_ok_and(|s| s.contains("populated 1")) {
+                return Err("tunnel still in use; route all programs directly first".into());
+            }
         }
     }
-    let _ = run("ip", &["route", "flush", "table", &TABLE.to_string()]);
-    if link_exists() {
-        let _ = run("ip", &["link", "del", IFACE]);
-    }
-}
-
-fn down() -> Result<(), String> {
-    let _ = run("nft", &["delete", "table", "inet", NFT_TABLE]);
-    let rule = format!("fwmark {MARK:#x} lookup {TABLE}");
-    while run("ip", &["-4", "rule", "show"]).is_ok_and(|r| r.contains(&rule)) {
-        run("ip", &["-4", "rule", "del", "fwmark", &format!("{MARK:#x}"), "lookup", &TABLE.to_string()])?;
-    }
-    let _ = run("ip", &["route", "flush", "table", &TABLE.to_string()]);
     if link_exists() {
         run("ip", &["link", "del", IFACE])?;
+    }
+    let rule = format!("fwmark {MARK:#x} lookup {TABLE}");
+    while run("ip", &["-4", "rule", "show"])?.lines().any(|l| l.starts_with(&format!("{RULE_PRIORITY}:")) && l.contains(&rule)) {
+        run("ip", &["-4", "rule", "del", "priority", &RULE_PRIORITY.to_string(), "fwmark", &format!("{MARK:#x}"), "lookup", &TABLE.to_string()])?;
+    }
+    let _ = run("ip", &["route", "del", "unreachable", "default", "metric", "4000", "table", &TABLE.to_string()]);
+    if run("nft", &["list", "table", "inet", NFT_TABLE]).is_ok() {
+        run("nft", &["delete", "table", "inet", NFT_TABLE])?;
     }
     println!("down");
     Ok(())
@@ -324,6 +338,9 @@ fn status() -> Result<(), String> {
         println!("tunnel: down");
         return Ok(());
     }
+    let installed = run("ip", &["-4", "rule", "show"])?.contains(&format!("fwmark {MARK:#x} lookup {TABLE}"))
+        && run("nft", &["list", "table", "inet", NFT_TABLE]).is_ok();
+    println!("policy: {}", if installed { "installed" } else { "missing" });
     let hs: u64 = run("wg", &["show", IFACE, "latest-handshakes"])?
         .split_whitespace()
         .nth(1)
@@ -442,7 +459,7 @@ fn probe_warp_ports(c: &mut PairResponse, ports: &[u16]) -> Result<(), String> {
         eprintln!("warning: no answer from Cloudflare WARP on UDP ports {ports:?}; this network may block it");
     }
     if !was_up {
-        down_quiet();
+        down()?;
     }
     Ok(())
 }
@@ -471,22 +488,24 @@ fn pair(code: Option<&String>) -> Result<(), String> {
         Some(code) => {
             let name = fs::read_to_string("/proc/sys/kernel/hostname").map(|h| h.trim().to_string()).unwrap_or_default();
             let r = request_pairing(&code, &public, &name)?;
+            validate(&r)?;
             let _ = fs::remove_file(warp_path());
             r
         }
         None => {
             let (r, account) = warp_register(&public)?;
+            validate(&r)?;
             let mut j = serde_json::to_vec_pretty(&account).map_err(|e| e.to_string())?;
             j.push(b'\n');
             write_private(&warp_path(), &j)?;
             r
         }
     };
+    validate(&resp)?;
+    save_config(&resp)?;
     if let Some(old) = old_warp {
         let _ = warp_delete(&old);
     }
-    validate(&resp)?;
-    save_config(&resp)?;
     if use_warp && env::var_os("SIDEROUTE_NO_PROBE").is_none_or(|_| sudo_uid().is_some()) {
         let ports: Vec<u16> = fs::read(warp_path())
             .ok()
@@ -494,7 +513,9 @@ fn pair(code: Option<&String>) -> Result<(), String> {
             .map(|a| a.ports)
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| vec![2408]);
+        let was_up = link_exists();
         if let Err(e) = probe_warp_ports(&mut resp, &ports) {
+            if !was_up { let _ = down(); }
             eprintln!("warning: could not test the WARP connection: {e}");
         }
         save_config(&resp)?;
@@ -535,6 +556,31 @@ fn main() -> ExitCode {
     if euid != Some(0) {
         eprintln!("sideroute-helper must run as root (sudo {HELPER} ...)");
         return ExitCode::from(1);
+    }
+    // Serialize privileged changes across CLI, KWin, and desktop requests.
+    let dir = config_dir();
+    if !dir.exists() && matches!(args.get(1).map(String::as_str), Some("pair")) {
+        if let Err(e) = fs::create_dir_all(&dir) {
+            eprintln!("configuration: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    let lock = fs::File::open(&dir);
+    if let Ok(file) = &lock {
+        if let Err(e) = file.lock() {
+            eprintln!("configuration lock: {e}");
+            return ExitCode::FAILURE;
+        }
+    } else if args.get(1).is_some_and(|a| a != "status" && a != "kill-sockets") {
+        eprintln!("not paired");
+        return ExitCode::FAILURE;
+    }
+    if matches!(args.get(1).map(String::as_str), Some("pair" | "unpair" | "up" | "down")) && link_exists() {
+        let own = fs::read(key_path()).ok().and_then(|k| run_stdin("wg", &["pubkey"], &k).ok());
+        if own.is_none() || own != run("wg", &["show", IFACE, "public-key"]).ok() {
+            eprintln!("interface {IFACE} belongs to another VPN");
+            return ExitCode::FAILURE;
+        }
     }
     let res = match args.get(1).map(String::as_str) {
         Some("up") => {
@@ -585,6 +631,9 @@ mod tests {
     #[test]
     fn rejects_hostile_server_values() {
         assert!(validate(&sample()).is_ok());
+        assert!(validate(&PairResponse { allowed_ips: vec!["10.0.0.0/8".into()], ..sample() }).is_err());
+        assert!(validate(&PairResponse { endpoint: "example.org:0".into(), ..sample() }).is_err());
+        assert!(validate(&PairResponse { client_address: "10.0.0.1/8".into(), ..sample() }).is_err());
         assert!(validate(&PairResponse { dns: vec!["1.1.1.1; flush ruleset".into()], ..sample() }).is_err());
         assert!(validate(&PairResponse { endpoint: "a b:1".into(), ..sample() }).is_err());
         assert!(validate(&PairResponse { client_address: "10.0.0.2".into(), ..sample() }).is_err());
