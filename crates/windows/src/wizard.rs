@@ -430,7 +430,6 @@ fn start(h: HWND) {
             setup::uninstall(purge).map(|_| String::new())
         } else {
             setup::install(&opts, &|n, text| post(STEP, n as _, text.into()))
-                .and_then(|s| setup::start_tray().map(|_| s))
         };
         match result {
             Ok(s) => post(DONE, 1, s),

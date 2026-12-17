@@ -276,6 +276,69 @@ function Assert-AppUpdate {
     }
 }
 
+# Exercise only the documentation address used by the tray's route lookup.
+# Never take the runner's default route or its control connection offline.
+function Assert-NetworkChange {
+    $log = "$data\Sideroute.log"
+    function Count-Log($pattern) {
+        @(Select-String -SimpleMatch -Path $log -Pattern $pattern).Count
+    }
+    $prefix = '192.0.2.1/32'
+    $fallback = '192.0.2.0/24'
+    if (Get-NetRoute -DestinationPrefix $prefix,$fallback -ErrorAction SilentlyContinue) {
+        throw 'Route probe prefixes already in use'
+    }
+    $upstream = (Find-NetRoute -RemoteIPAddress '192.0.2.1' | Where-Object DestinationPrefix).InterfaceIndex
+    $tunnel = (Get-NetAdapter -Name Sideroute).ifIndex
+    $loopback = (Get-NetIPAddress -IPAddress '127.0.0.1').InterfaceIndex
+    $route = @{ DestinationPrefix = $prefix; InterfaceIndex = $upstream; PolicyStore = 'ActiveStore' }
+    $starts = Count-Log 'tunnel: starting'
+    $lost = Count-Log 'network: unavailable'
+    $returned = Count-Log 'network: returned'
+    $primary = $backup = $other = $null
+    try {
+        # Removing the specific route leaves only the tunnel for the probe,
+        # just as when a physical adapter temporarily loses its default route.
+        $primary = New-NetRoute @route
+        $backup = New-NetRoute -DestinationPrefix $fallback -InterfaceIndex $tunnel -PolicyStore ActiveStore
+        $primary | Remove-NetRoute -Confirm:$false
+        $primary = $null
+        Wait-Until 'upstream route loss observed' {
+            if ((Count-Log 'tunnel: starting') -ne $starts) { throw 'Tunnel rebuilt during route loss' }
+            (Count-Log 'network: unavailable') -gt $lost
+        }
+        $primary = New-NetRoute @route
+        Wait-Until 'same upstream restored' {
+            if ((Count-Log 'tunnel: starting') -ne $starts) { throw 'Tunnel rebuilt on same route' }
+            (Count-Log 'network: returned') -gt $returned
+        }
+        Assert-Trace $selected on
+        if ((Count-Log 'tunnel: starting') -ne $starts) { throw 'Tunnel rebuilt on same route' }
+        $backup | Remove-NetRoute -Confirm:$false
+        $backup = $null
+        $primary | Remove-NetRoute -Confirm:$false
+        $primary = $null
+        # A different interface for the probe must trigger a real reconnect.
+        $ok = Count-Log 'handshake ok'
+        $changes = Count-Log 'connect reason: network change'
+        $other = New-NetRoute -DestinationPrefix $prefix -InterfaceIndex $loopback -PolicyStore ActiveStore
+        Wait-Until 'changed upstream reconnected' {
+            (Count-Log 'connect reason: network change') -gt $changes -and (Count-Log 'handshake ok') -gt $ok
+        }
+        $other | Remove-NetRoute -Confirm:$false
+        $other = $null
+        Wait-Until 'original interface reconnected' {
+            (Count-Log 'connect reason: network change') -ge ($changes + 2) -and (Count-Log 'handshake ok') -ge ($ok + 2)
+        }
+        Assert-Trace $selected on
+        Assert-Trace $direct off
+    } finally {
+        foreach ($entry in $backup,$primary,$other) {
+            if ($entry) { $entry | Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue }
+        }
+    }
+}
+
 function Assert-Ready {
     Wait-Until 'WireGuard handshake' {
         (Test-Path "$data\Sideroute.log") -and (Select-String -Quiet 'handshake ok' "$data\Sideroute.log")
@@ -311,6 +374,7 @@ try {
     $previous = (Get-FileHash "$pf\app-config.json").Hash
     Invoke-App $app 'toggle SrPicked.exe'
     Assert-Trace $selected on
+    Assert-NetworkChange
     Assert-LearnImage
     Assert-Restart
     Assert-LateHelper

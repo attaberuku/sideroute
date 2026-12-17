@@ -24,6 +24,8 @@ fn main() {
 mod app;
 #[cfg(any(windows,test))]
 mod scope;
+#[cfg(any(windows, test))]
+mod network;
 #[cfg(windows)]
 mod diag;
 #[cfg(windows)]
@@ -192,5 +194,5 @@ fn quiet_setup(args: &[String]) -> Result<(), String> {
     if !msg.is_empty() {
         println!("{msg}");
     }
-    setup::start_tray()
+    Ok(())
 }

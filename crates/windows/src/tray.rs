@@ -4,7 +4,7 @@
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Instant, Duration, SystemTime};
 
@@ -34,7 +34,7 @@ use crate::{app, diag, log, procs, state};
 
 pub const CLASS: &str = "SiderouteTray";
 const WM_TRAY: u32 = WM_APP + 1;
-/// Posted by the command line after pairing or changing the list.
+/// Posted by the command line only after successful pairing.
 pub const WM_RELOAD: u32 = WM_APP + 2;
 const WM_BALLOON: u32 = WM_APP + 3;
 const WM_PRESENT: u32 = WM_APP + 5;
@@ -70,7 +70,13 @@ struct Shared {
     taskbar_created: u32,
 }
 
-static RECONNECT: AtomicBool = AtomicBool::new(true);
+const START: u8 = 1;
+const PAIR: u8 = 2;
+const RESUME: u8 = 4;
+const CLI_PAIR: u8 = 8;
+// Requests can arrive together or during a handshake. Consume them in one
+// operation without losing the reason for any of them.
+static RECONNECT: AtomicU8 = AtomicU8::new(START);
 static QUITTING: AtomicBool = AtomicBool::new(false);
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 
@@ -208,7 +214,7 @@ fn connect() {
             return;
         }
     };
-    log::log(&format!("tunnel: starting, endpoint {} address {}", cfg.endpoint, cfg.client_address));
+    log::log("tunnel: starting");
     let result = state::private_key().and_then(|key| {
         let mut t = Tunnel::up(&cfg, &key)?;
         log::log(&format!("tunnel: adapter up (index {})", t.index));
@@ -245,7 +251,7 @@ fn connect() {
     });
     match result {
         Ok(true) => {
-            log::log(&format!("tunnel: handshake ok ({})", cfg.endpoint));
+            log::log("tunnel: handshake ok");
             set_health(Health::Connected, "");
         }
         Ok(false) => {
@@ -289,10 +295,12 @@ fn network() -> Option<(u32, u32)> {
 /// The only worker allowed to replace the adapter. Restore filtering before
 /// waiting for a handshake. Reconnects never tear down a healthy redirector.
 fn monitor() {
-    let mut previous = network();
+    use crate::network::{Change, Network};
+    let mut upstream = Network::default();
     let mut retry = Instant::now();
     let mut routing_error = String::new();
     let mut initial = true;
+    let mut announced = false;
     while !QUITTING.load(Ordering::Acquire) {
         let result = if initial { app::restore() } else { app::reconcile() };
         initial = false;
@@ -305,15 +313,31 @@ fn monitor() {
         } else {
             routing_error.clear();
         }
-        let current = network();
-        let changed = current.is_some() && previous != current;
-        previous = current;
         let s = shared();
-        let age = s.tunnel.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(handshake_age);
+        let (index, age) = {
+            let tunnel = s.tunnel.lock().unwrap_or_else(|p| p.into_inner());
+            (tunnel.as_ref().map(|t| t.index), tunnel.as_ref().and_then(handshake_age))
+        };
+        let change = upstream.observe(network(), index);
+        match change {
+            Change::Lost => log::log("network: unavailable"),
+            Change::Returned => log::log("network: returned"),
+            Change::Interface => log::log("network: interface changed"),
+            Change::Source => log::log("network: source changed"),
+            Change::None => (),
+        }
         let stale = age.is_none_or(|a| a > 200);
         if QUITTING.load(Ordering::Acquire) { break; }
-        if RECONNECT.swap(false, Ordering::AcqRel) || changed ||
+        let requested = RECONNECT.swap(0, Ordering::AcqRel);
+        let changed = change.reconnect(stale);
+        if requested != 0 || changed ||
             (stale && Instant::now() >= retry && state::load_config().is_ok()) {
+            if requested & START != 0 { log::log("connect reason: startup"); }
+            if requested & PAIR != 0 { log::log("connect reason: pairing (tray)"); }
+            if requested & CLI_PAIR != 0 { log::log("connect reason: pairing (command line)"); }
+            if requested & RESUME != 0 { log::log("connect reason: resume"); }
+            if changed && change != Change::Returned { log::log("connect reason: network change"); }
+            if requested == 0 && (!changed || change == Change::Returned) { log::log("connect reason: stale handshake"); }
             connect();
             retry = Instant::now() + Duration::from_secs(30);
         } else if stale {
@@ -324,6 +348,10 @@ fn monitor() {
             if routing_error.is_empty() { set_health(Health::Connected, ""); }
         }
         if !routing_error.is_empty() { set_health(Health::Error, &routing_error); }
+        if !announced && health() == Health::Connected && RECONNECT.load(Ordering::Acquire) == 0 {
+            crate::setup::signal_ready();
+            announced = true;
+        }
         std::thread::sleep(Duration::from_secs(3));
     }
 }
@@ -369,9 +397,9 @@ fn clipboard_text(hwnd: HWND) -> Option<String> {
 pub(crate) fn pair(code: String) {
     match app::pair(&code) {
         Ok(msg) => {
-            log::log(&msg);
+            log::log("pairing saved");
             notify("Sideroute", &msg, false);
-            RECONNECT.store(true, Ordering::Release);
+            RECONNECT.fetch_or(PAIR, Ordering::Release);
         }
         Err(e) => {
             log::log(&format!("pairing failed: {e}"));
@@ -520,11 +548,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_POWERBROADCAST if matches!(wp as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMECRITICAL | PBT_APMRESUMESUSPEND) => {
-            RECONNECT.store(true, Ordering::Release);
+            RECONNECT.fetch_or(RESUME, Ordering::Release);
             1
         }
         WM_RELOAD => {
-            RECONNECT.store(true, Ordering::Release);
+            RECONNECT.fetch_or(CLI_PAIR, Ordering::Release);
             0
         }
         WM_PRESENT => {

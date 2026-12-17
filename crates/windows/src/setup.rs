@@ -202,6 +202,44 @@ pub fn start_tray() -> Result<(), String> {
     task(TASK, Task::Start)
 }
 
+// Task Scheduler acknowledges launch before the tray has restored the
+// filter or completed a handshake. Only setup waits for this one-shot event.
+const READY: &str = r"Local\SiderouteSetupReady";
+
+fn start_and_wait() -> Result<(), String> {
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    let name = wide(READY);
+    let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
+    if event.is_null() { return Err(std::io::Error::last_os_error().to_string()); }
+    // Never accept a signal from an event that predates this installation.
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        unsafe { CloseHandle(event) };
+        return Err(t("Setup is already running. Wait for it to finish.", "Kurulum zaten çalışıyor. Bitmesini bekle.").into());
+    }
+    let result = start_tray().and_then(|()| {
+        if unsafe { WaitForSingleObject(event, 90_000) } == WAIT_OBJECT_0 {
+            Ok(())
+        } else {
+            Err(t("Sideroute is installed but the tunnel isn't ready. Check the tray for details.",
+                  "Sideroute kuruldu ama tünel hazır değil. Ayrıntılar için sistem tepsisine bak.").into())
+        }
+    });
+    unsafe { CloseHandle(event) };
+    result
+}
+
+pub(super) fn signal_ready() {
+    use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    unsafe {
+        let event = OpenEventW(EVENT_MODIFY_STATE, 0, wide(READY).as_ptr());
+        if !event.is_null() {
+            SetEvent(event);
+            CloseHandle(event);
+        }
+    }
+}
+
 fn start_menu_shortcut() -> PathBuf {
     let base = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
     base.join(r"Microsoft\Windows\Start Menu\Programs\Sideroute.lnk")
@@ -395,6 +433,8 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
     integration::shortcut()?;
     register_uninstall()?;
 
+    step(6, t("Waiting for the tunnel...", "Tünel bekleniyor..."));
+    start_and_wait()?;
     step(6, t("Done", "Tamamlandı"));
     Ok(paired_msg.unwrap_or_default())
 }
