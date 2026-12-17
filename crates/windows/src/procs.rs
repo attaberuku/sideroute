@@ -23,24 +23,29 @@ const NEVER: &[&str] = &[
 ];
 
 pub fn allowed(exe: &str) -> bool {
-    !NEVER.contains(&exe)
+    let name = exe.to_lowercase();
+    name.len() > 4 && name.ends_with(".exe") && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !name.chars().any(char::is_control) && !NEVER.contains(&name.as_str())
 }
 
 fn image_name(pid: u32) -> Option<String> {
+    image_path(pid)?.rsplit('\\').next().map(|n| n.to_lowercase())
+}
+
+pub fn image_path(pid: u32) -> Option<String> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
             return None;
         }
-        let mut buf = [0u16; 1024];
+        let mut buf = vec![0u16; 32768];
         let mut len = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
         CloseHandle(h);
         if ok == 0 {
             return None;
         }
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        path.rsplit('\\').next().map(|n| n.to_lowercase())
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
     }
 }
 
@@ -76,25 +81,8 @@ pub fn foreground_app() -> Option<String> {
 
 /// Process IDs of every running process with this executable name.
 pub fn pids_of(exe: &str) -> HashSet<u32> {
-    let mut out = HashSet::new();
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap == INVALID_HANDLE_VALUE {
-            return out;
-        }
-        let mut e: PROCESSENTRY32W = std::mem::zeroed();
-        e.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut ok = Process32FirstW(snap, &mut e);
-        while ok != 0 {
-            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            if String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case(exe) {
-                out.insert(e.th32ProcessID);
-            }
-            ok = Process32NextW(snap, &mut e);
-        }
-        CloseHandle(snap);
-    }
-    out
+    let name = exe.to_lowercase();
+    all_processes().into_iter().filter(|p| p.2 == name).map(|p| p.0).collect()
 }
 
 fn is_local(ip: Ipv4Addr) -> bool {
@@ -185,15 +173,33 @@ pub fn all_processes() -> Vec<(u32, u32, String)> {
     out
 }
 
+/// Parent IDs can be reused while the former process's children are alive.
+/// Never persist an unrelated executable on the strength of a stale PID.
+fn created(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() { return None; }
+        let [mut start, mut end, mut kernel, mut user] = [FILETIME::default(); 4];
+        let ok = GetProcessTimes(h, &mut start, &mut end, &mut kernel, &mut user);
+        CloseHandle(h);
+        (ok != 0).then_some((u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime))
+    }
+}
+
 /// Processes started by programs named `exe` (children, grandchildren...): (pid, name).
 pub fn descendants(exe: &str) -> Vec<(u32, String)> {
     let all = all_processes();
+    let mut times = std::collections::HashMap::new();
+    let mut time = |pid| *times.entry(pid).or_insert_with(|| created(pid));
     let mut set: HashSet<u32> = all.iter().filter(|p| p.2.eq_ignore_ascii_case(exe)).map(|p| p.0).collect();
     loop {
         let before = set.len();
         for p in &all {
             // pid 0/4 and reused parent ids would pull in the whole system
-            if p.1 > 4 && set.contains(&p.1) {
+            if p.1 > 4 && set.contains(&p.1) && !set.contains(&p.0) && !is_system_helper(&p.2)
+                && time(p.1).zip(time(p.0)).is_some_and(|(parent, child)| parent <= child) {
                 set.insert(p.0);
             }
         }
@@ -228,4 +234,13 @@ pub fn tcp_connections(pids: &HashSet<u32>) -> Vec<(u32, std::net::SocketAddrV4)
         })
         .filter(|(_, a)| !is_local(*a.ip()))
         .collect()
+}
+
+#[test]
+fn executable_names_only() {
+    for name in ["", ".exe", "SIDEROUTE.EXE", "Svchost.exe", "C:\\app.exe", "foo/bar.exe", "*.exe"] {
+        assert!(!allowed(name));
+    }
+    assert!(allowed("DISCORD.EXE"));
+    assert!(allowed("Çağrı.exe"));
 }

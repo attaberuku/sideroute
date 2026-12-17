@@ -35,7 +35,7 @@ if (-not $Exe) {
     $line = ($sums -split "`n") | Where-Object { $_ -match ' SiderouteSetup\.exe$' } | Select-Object -First 1
     if (-not $line) { Fail 'the release has no Windows build' }
     Invoke-WebRequest -UseBasicParsing "$base/SiderouteSetup.exe" -OutFile $Exe
-    if ((Get-FileHash -Algorithm SHA256 $Exe).Hash.ToLower() -ne ($line -split '\s+')[0].ToLower()) { Fail 'checksum mismatch' }
+    if ((Get-FileHash -Algorithm SHA256 $Exe).Hash.ToLowerInvariant() -ne ($line -split '\s+')[0].ToLowerInvariant()) { Fail 'checksum mismatch' }
 }
 
 $argsList = @('setup', '--quiet')
@@ -50,6 +50,7 @@ if ($Code -eq 'warp') { $argsList += '--warp' } elseif ($Code) { $argsList += @(
 if ($NoAutostart) { $argsList += '--no-autostart' }
 
 # started elevated directly (UAC prompt) so that -Wait waits for the actual installation
-$p = Start-Process (Resolve-Path $Exe) -ArgumentList $argsList -Verb RunAs -Wait -PassThru
+$p = Start-Process (Resolve-Path $Exe) -ArgumentList $argsList -Verb RunAs -PassThru
+$p.WaitForExit()
 if ($p.ExitCode -ne 0) { Fail "setup failed (exit code $($p.ExitCode))" }
 Write-Host '==> Sideroute is installed and running (see its icon in the notification area).' -ForegroundColor Green

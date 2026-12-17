@@ -2,40 +2,48 @@
 
 use sideroute_proto::{PairResponse, PairingCode};
 
+use crate::i18n::{t, t1};
 use crate::{procs, redirect, state};
 
 /// Pairs with an own server (`code`) or registers with Cloudflare WARP (`code` = "warp" or empty).
 pub fn pair(code: &str) -> Result<String, String> {
+    let _lock = state::lock()?;
     let private = state::private_key()?;
     let public = sideroute_net::public_key(&private)?;
     let old_warp = state::load_warp();
     let code = code.trim();
-    let (resp, msg): (PairResponse, String) = if code.is_empty() || code.eq_ignore_ascii_case("warp") {
+    let (resp, account, msg): (PairResponse, _, String) = if code.is_empty() || code.eq_ignore_ascii_case("warp") {
         let (r, account) = sideroute_net::warp_register(&public)?;
-        state::save_warp(Some(&account))?;
-        let m = format!("Using Cloudflare WARP (tunnel address {}). Cloudflare's terms apply: https://www.cloudflare.com/application/terms/", r.client_address);
-        (r, m)
+
+        let m = t("Cloudflare WARP is set up. Terms: https://www.cloudflare.com/application/terms/",
+                  "Cloudflare WARP kuruldu. Koşullar: https://www.cloudflare.com/application/terms/");
+        (r, Some(account), m.into())
     } else {
         let code: PairingCode = code.parse()?;
         let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "windows".into());
         let r = sideroute_net::request_pairing(&code, &public, &name, "windows")?;
-        state::save_warp(None)?;
-        let m = format!("Paired with {} (tunnel address {})", r.endpoint, r.client_address);
-        (r, m)
+
+        let m = t1("Paired with {}", "{} ile eşleştirildi", &r.endpoint);
+        (r, None, m)
     };
-    if let Some(old) = old_warp {
-        let _ = sideroute_net::warp_delete(&old);
-    }
     if !sideroute_proto::is_wg_key(&resp.server_public_key) {
         return Err("the server sent an invalid key".into());
     }
-    state::save_config(&resp)?;
+    state::save_config(&resp, account.as_ref())?;
+    if let Some(old) = old_warp.filter(|old| account.as_ref().is_none_or(|new| new.id != old.id)) {
+        let _ = sideroute_net::warp_delete(&old);
+    }
     Ok(msg)
 }
 
 /// Applies the program list: redirection, then closing the moved programs' connections.
-fn apply(changed: &[String]) -> Result<usize, String> {
-    redirect::apply(&state::redirected_names(), state::SOCKS_PORT)?;
+fn apply(old: &state::Routes, routes: &state::Routes, changed: &[String]) -> Result<usize, String> {
+    routes.save()?;
+    if let Err(e) = redirect::apply(&routes.names(), state::SOCKS_PORT) {
+        old.save()?;
+        let _ = redirect::apply(&old.names(), state::SOCKS_PORT);
+        return Err(e);
+    }
     let mut pids = std::collections::HashSet::new();
     for exe in changed {
         pids.extend(procs::pids_of(exe));
@@ -48,10 +56,13 @@ pub fn toggle(exe: &str) -> Result<bool, String> {
     let exe = exe.trim().to_lowercase();
     let exe = if exe.ends_with(".exe") { exe } else { format!("{exe}.exe") };
     if !procs::allowed(&exe) {
-        return Err(format!("{exe} is part of Windows or Sideroute and cannot be moved"));
+        return Err(t1("Cannot route {}. Choose an application window or enter its .exe name.",
+                     "{} tünele alınamıyor. Bir uygulama penceresi seç veya .exe adını gir.", &exe));
     }
-    let mut apps = state::apps();
-    let mut related = state::related();
+    let _lock = state::lock()?;
+    let old = state::Routes::load()?;
+    let mut routes = old.clone();
+    let (apps, related) = (&mut routes.apps, &mut routes.related);
     let mut changed = vec![exe.clone()];
     let now = if let Some(i) = apps.iter().position(|a| *a == exe) {
         apps.remove(i);
@@ -70,18 +81,16 @@ pub fn toggle(exe: &str) -> Result<bool, String> {
         }
         true
     };
-    state::save_apps(&apps)?;
-    state::save_related(&related)?;
-    apply(&changed)?;
+    apply(&old, &routes, &changed)?;
     Ok(now)
 }
 
 /// Every program back to a direct connection.
 pub fn off() -> Result<(), String> {
+    let _lock = state::lock()?;
     let apps = state::redirected_names();
-    state::save_apps(&[])?;
-    state::save_related(&Default::default())?;
     redirect::stop()?;
+    state::Routes::default().save()?;
     for a in &apps {
         procs::close_connections(&procs::pids_of(a));
     }
@@ -90,7 +99,8 @@ pub fn off() -> Result<(), String> {
 
 /// Re-applies the saved list (after the tunnel came up).
 pub fn restore() -> Result<(), String> {
-    let names = state::redirected_names();
+    let _lock = state::lock()?;
+    let names = state::Routes::load()?.names();
     if names.is_empty() {
         return redirect::stop();
     }
@@ -99,9 +109,36 @@ pub fn restore() -> Result<(), String> {
 
 /// Stops redirecting (when quitting) but keeps the list for the next start.
 pub fn off_keep_list() -> Result<(), String> {
+    let _lock = state::lock()?;
     redirect::stop()?;
     for a in state::redirected_names() {
         procs::close_connections(&procs::pids_of(&a));
+    }
+    Ok(())
+}
+
+/// A launcher can create a helper after the user selects it. Remember the
+/// helper for subsequent launches too, just like helpers present on toggle.
+pub fn reconcile() -> Result<(), String> {
+    let _lock = state::lock()?;
+    let old = state::Routes::load()?;
+    if old.apps.is_empty() { return Ok(()); }
+    let mut routes = old.clone();
+    let mut added = Vec::new();
+    for app in &old.apps {
+        for (_, name) in procs::descendants(app) {
+            if procs::is_system_helper(&name) { continue; }
+            let kids = routes.related.entry(app.clone()).or_default();
+            if !kids.contains(&name) {
+                kids.push(name.clone());
+                added.push(name);
+            }
+        }
+    }
+    if !added.is_empty() {
+        apply(&old, &routes, &added)?;
+    } else if redirect::state_name() != "running" {
+        redirect::apply(&old.names(), state::SOCKS_PORT)?;
     }
     Ok(())
 }

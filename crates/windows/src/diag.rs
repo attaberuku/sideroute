@@ -201,7 +201,9 @@ pub fn report(in_tray: bool) -> String {
     let pf = redirect::install_dir();
     let _ = writeln!(r, "ProxiFyre:    {} ({})", redirect::state_name(), pf.display());
     if let Ok(cfgtext) = std::fs::read_to_string(pf.join("app-config.json")) {
-        let _ = writeln!(r, "app-config.json:\n{cfgtext}");
+        // An existing ProxiFyre setup can contain plaintext credentials.
+        let ours = cfgtext.contains(&format!("127.0.0.1:{}", state::SOCKS_PORT));
+        let _ = writeln!(r, "Sideroute proxy configured: {ours}");
     }
     if let Some(f) = newest_file(&pf.join("logs")) {
         let _ = writeln!(r, "--- ProxiFyre log ({}) ---\n{}", f.display(), log::tail(&f, 30));

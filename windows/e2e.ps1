@@ -1,0 +1,122 @@
+# Disposable, elevated Windows runner only. This installs actual network drivers.
+param([Parameter(Mandatory)][string]$Setup)
+$ErrorActionPreference = 'Stop'
+$Setup = (Resolve-Path $Setup).Path
+$bin = "$env:ProgramFiles\Sideroute"
+$app = "$bin\Sideroute.exe"
+$data = "$env:ProgramData\Sideroute"
+$pf = "$env:ProgramFiles\ProxiFyre"
+$direct = "$env:SystemRoot\System32\curl.exe"
+$selected = "$env:TEMP\SrPicked.exe"
+if ((Test-Path $bin) -or (Test-Path $data) -or (Test-Path $pf)) { throw 'Expected a clean machine' }
+Copy-Item $direct $selected
+function Invoke-App($file, $arguments) {
+    Write-Host "Running $(Split-Path -Leaf $file) $arguments"
+    $p = Start-Process $file -ArgumentList $arguments -PassThru -RedirectStandardError "$env:TEMP\sr-error.txt"
+    if (!$p.WaitForExit(180000)) { throw 'Process did not exit' }
+    if ($p.ExitCode -ne 0) {
+        Get-Content "$env:TEMP\sr-error.txt" | ForEach-Object { $_ -replace '\b(\d+\.){3}\d+','[address]' }
+        throw "Process failed ($($p.ExitCode))" }
+}
+function Wait-Until($label, [scriptblock]$condition) {
+    for ($i = 0; $i -lt 60; $i++) {
+        if (& $condition) { Write-Host "$label OK"; return }
+        Start-Sleep 1
+    }
+    throw "Timed out waiting for $label"
+}
+function Assert-Trace($file, $expected) {
+    $trace = & $file -q -4 --noproxy '*' -fsS --max-time 15 https://www.cloudflare.com/cdn-cgi/trace
+    if ($expected -eq 'blocked') {
+        if ($LASTEXITCODE -eq 0 -or $trace) { throw 'Selected app leaked with tunnel down' }
+    } elseif ($LASTEXITCODE -ne 0 -or $trace -notcontains "warp=$expected") {
+        throw "Expected warp=$expected, got $($trace -match '^warp=') (curl $LASTEXITCODE)"
+    }
+    Write-Host "$(Split-Path -Leaf $file) $expected OK"
+}
+function Assert-Ready {
+    Wait-Until 'WireGuard handshake' {
+        (Test-Path "$data\Sideroute.log") -and (Select-String -Quiet 'handshake ok' "$data\Sideroute.log")
+    }
+    if ((Get-FileHash $app).Hash -ne (Get-FileHash $Setup).Hash) { throw 'Installed binary differs' }
+    if ((Get-FileHash "$bin\wireguard.dll").Hash -ne (Get-FileHash target/payload/wireguard.dll).Hash) { throw 'WireGuard payload differs' }
+}
+try {
+    Assert-Trace $direct off
+    Invoke-App $Setup 'setup --quiet --warp'
+    Assert-Ready
+    $probe = & $direct -q -4 --socks5 127.0.0.1:40871 -fsS --max-time 20 https://www.cloudflare.com/cdn-cgi/trace
+    if ($LASTEXITCODE -or $probe -notcontains 'warp=on') { throw 'SOCKS tunnel failed' }
+    Write-Host 'SOCKS tunnel OK'
+    Invoke-App $app 'tray'
+    if (@(Get-Process Sideroute).Count -ne 1) { throw 'Multiple tray instances' }
+    $registration = (Get-Content -Raw "$data\client.json" | ConvertFrom-Json).warp.id
+    if (!$registration) { throw 'No WARP registration' }
+    Invoke-App $app 'toggle SrPicked.exe'
+    Assert-Trace $selected on
+    Assert-Trace $direct off
+    Invoke-App $app 'toggle SrPicked.exe'
+    Assert-Trace $selected off
+    if ((Test-Path "$pf\app-config.json") -and (Select-String -SimpleMatch -Quiet '127.0.0.1:40871' "$pf\app-config.json")) {
+        throw 'Stale redirect after deselection'
+    }
+    # Exercise backup/restore in the same registration as the clean-install path.
+    Set-Content -Path "$pf\app-config.json" -Value '{"proxies":[{"appNames":["unused.exe"],"socks5ProxyEndpoint":"127.0.0.1:1080"}]}'
+    $previous = (Get-FileHash "$pf\app-config.json").Hash
+    Invoke-App $app 'toggle SrPicked.exe'
+    Assert-Trace $selected on
+    # A partial write must not silently reset the rule or turn the app direct.
+    $saved = [IO.File]::ReadAllBytes("$data\routes.json")
+    try {
+        [IO.File]::WriteAllText("$data\routes.json", '{')
+        if ([IO.File]::ReadAllText("$data\routes.json") -ne '{') { throw 'Failed to inject corruption' }
+        $bad = Start-Process $app -ArgumentList 'toggle other.exe' -PassThru
+        if (!$bad.WaitForExit(20000) -or $bad.ExitCode -eq 0) { throw 'Accepted a corrupt program list' }
+        Assert-Trace $selected on
+    } finally {
+        [IO.File]::WriteAllBytes("$data\routes.json", $saved)
+    }
+    Stop-ScheduledTask Sideroute
+    Wait-Until 'tray exit' { !(Get-Process Sideroute -ErrorAction SilentlyContinue) }
+    Assert-Trace $selected blocked
+    Assert-Trace $direct off
+    Clear-Content "$data\Sideroute.log"
+    Start-ScheduledTask Sideroute
+    Assert-Ready
+    Assert-Trace $selected on
+    Clear-Content "$data\Sideroute.log"
+    # v0.1.0 inherited this attribute when run from read-only installation media.
+    (Get-Item $app).IsReadOnly = $true
+    Invoke-App $Setup 'setup --quiet'
+    Assert-Ready
+    if ((Get-Content -Raw "$data\client.json" | ConvertFrom-Json).warp.id -ne $registration) { throw 'Registration changed' }
+    Assert-Trace $selected on
+    Assert-Trace $direct off
+} catch {
+    Get-NetAdapter | Format-Table InterfaceDescription, Status
+    Get-NetAdapterBinding | Where-Object DisplayName -match 'Filter|NT Kernel' | Format-Table DisplayName, Enabled
+    Get-ChildItem "$pf\logs" -File -ErrorAction SilentlyContinue | ForEach-Object {
+        Get-Content $_ -Tail 15 | Where-Object { $_ -match 'associated|running|failed|error' } |
+            ForEach-Object { $_ -replace '\b(\d+\.){3}\d+','[address]' }
+    }
+    Get-Service ProxiFyreService -ErrorAction SilentlyContinue | Format-Table Status, Name
+    Get-ScheduledTaskInfo Sideroute -ErrorAction SilentlyContinue | Format-Table LastTaskResult
+    Get-Content "$data\Sideroute.log" -ErrorAction SilentlyContinue -Tail 20 |
+        ForEach-Object { $_ -replace '\b(\d+\.){3}\d+','[address]' }
+    throw
+} finally {
+    if (Test-Path $data) { Invoke-App $Setup 'uninstall --quiet --purge' }
+    Remove-Item $selected
+}
+Wait-Until 'uninstall' {
+    !(Test-Path $bin) -and !(Test-Path $data) -and
+    !(Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Sideroute.lnk") -and
+    !(Test-Path 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Sideroute') -and
+    !(Get-ScheduledTask Sideroute -ErrorAction SilentlyContinue) -and
+    !(Get-NetAdapter -Name Sideroute -ErrorAction SilentlyContinue) -and
+    !(Get-Process Sideroute -ErrorAction SilentlyContinue) -and
+    (Get-Service ProxiFyreService).Status -eq 'Stopped' -and
+    !(Test-Path "$pf\app-config.json.before-Sideroute") -and
+    (Test-Path "$pf\app-config.json") -and (Get-FileHash "$pf\app-config.json").Hash -eq $previous
+}
+Assert-Trace $direct off

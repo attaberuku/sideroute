@@ -41,6 +41,8 @@ mod state;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod update;
+#[cfg(windows)]
 mod wg;
 #[cfg(windows)]
 mod wizard;
@@ -88,7 +90,7 @@ fn main() -> std::process::ExitCode {
             return ExitCode::SUCCESS;
         }
         "setup" if !args.iter().any(|a| a == "--quiet") => return finish(wizard::run(), true),
-        "setup" => return finish(quiet_setup(&args), false),
+        "setup" => return finish(quiet_setup(&args).inspect_err(|e| log::log(&format!("setup: {e}"))), false),
         "uninstall" => return finish(uninstall(args.iter().any(|a| a == "--quiet")), args.iter().all(|a| a != "--quiet")),
         _ if !admin => {
             eprintln!("run this from an administrator terminal");
@@ -113,7 +115,6 @@ fn main() -> std::process::ExitCode {
         "toggle" => match args.get(2) {
             Some(p) => app::toggle(p).map(|on| {
                 println!("{p}: {}", if on { "through the tunnel" } else { "direct" });
-                reload();
             }),
             None => Err("usage: Sideroute.exe toggle <program.exe>".into()),
         },
@@ -184,7 +185,7 @@ fn uninstall(quiet: bool) -> Result<(), String> {
     if !quiet && ask(t("Remove Sideroute from this computer?", "Sideroute bu bilgisayardan kaldırılsın mı?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let purge = !quiet
+    let purge = (quiet && std::env::args().any(|a| a == "--purge")) || !quiet
         && ask(
             t("Also delete the pairing and keys?\n\nChoose No to keep them, so a later installation works with the same settings.",
               "Eşleştirme ve anahtarlar da silinsin mi?\n\nHayır dersen saklanır; sonra tekrar kurarsan aynı ayarlarla çalışır."),
