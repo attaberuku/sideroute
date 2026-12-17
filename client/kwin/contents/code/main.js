@@ -9,13 +9,13 @@ function toggle(window) {
 const turkish = readConfig("Language", "").split("_")[0] === "tr";
 registerUserActionsMenu(function (window) {
     return {
-        text: turkish ? "Programı tünele al / tünelden çıkar" : "Route through Sideroute (on / off)",
+        text: turkish ? "Bu uygulama için Sideroute’u aç/kapat" : "Toggle Sideroute for this app",
         icon: "network-vpn",
         triggered: function () { toggle(window); }
     };
 });
 
 registerShortcut("SiderouteToggle",
-                 turkish ? "Sideroute: Etkin penceredeki programı tünele al / tünelden çıkar" :
-                 "Sideroute: move the active window's app into the tunnel / back",
+                 turkish ? "Sideroute: Etkin uygulama için aç/kapat" :
+                 "Sideroute: toggle for the active app",
                  "Meta+Alt+V", function () { toggle(workspace.activeWindow); });

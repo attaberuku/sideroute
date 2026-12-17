@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>Windows ve Linux için uygulama bazlı VPN.</b><br>
-  Yalnızca seçtiğin uygulamaları, onları kapatmadan tünelden geçir. Geri kalan her şey normal
-  bağlantında kalır.
+  Örneğin tarayıcın VPN kullanırken oyunların normal bağlantını kullanabilir.
+  Seçimini değiştirmek için uygulamaları kapatman gerekmez.
 </p>
 
 <p align="center">
@@ -21,21 +21,36 @@
 
 ---
 
-Tarayıcın VPN'den geçsin ama oyunların, indirmelerin ve görüntülü aramaların geçmesin mi? Normal bir
-VPN ya hep ya hiç çalışır. **Sideroute uygulama bazında çalışır**: bir programdayken bir tuşa
-basarsın, o andan itibaren yalnızca o programın trafiği tünelden geçer. Tekrar basınca yeniden
-doğrudan bağlanır. Program bu sırada çalışmaya devam eder.
+## Hızlı başlangıç
 
-Tünelin çıkış noktası iki yerden biri olabilir:
+Ücretsiz Cloudflare WARP ile başlamak için kendi sunucuna ihtiyacın yok.
+Dilersen [kendi sunucunu kurabilirsin](#sunucun).
 
-- **Cloudflare WARP:** ücretsiz, hiçbir ayar gerekmez. Linux kurulumunda varsayılan olarak WARP kullanılır.
-- **Kendi sunucun:** herhangi bir ucuz VPS, tek komutla kurulur. Trafiğin yalnızca senin kontrol
-  ettiğin makineden geçer.
+**Windows 10/11** — [SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest/download/SiderouteSetup.exe) dosyasını indirip çalıştır.
+*Cloudflare WARP*’ı seç veya sunucunun kodunu yapıştır, ardından *Kur*’a tıkla.
+VPN kullanacak uygulamadayken **Ctrl+Alt+V** tuşlarına bas. Normal bağlantıya dönmek için aynı tuşlara tekrar bas.
+
+**Linux** — Normal kullanıcı hesabınla bir terminal aç. Aşağıdaki komutu çalıştır ve istendiğinde
+parolanı gir. Kurulum sırasında WARP otomatik olarak ayarlanır.
+
+```sh
+curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh | bash
+```
+
+1. Önce VPN kullanacak uygulamayı, ardından uygulamalar menüsünden **Sideroute**’u aç.
+2. **Çalışan diğer uygulamalar** altında uygulamayı işaretle. **Uygulama ara…** kutusuna adını yazabilirsin.
+3. Seçimin kaydedilir ve uygulama **Sideroute kullananlar** listesine taşınır. Normal bağlantıya dönmek için işareti kaldır.
+
+KDE Plasma 6’da uygulamadayken **Meta+Alt+V** tuşlarına basabilir veya başlık çubuğuna sağ tıklayıp
+*Bu uygulama için Sideroute’u aç/kapat* seçeneğini kullanabilirsin.
+
+WARP’ı denemek için seçtiğin tarayıcıda [bağlantı bilgilerini](https://www.cloudflare.com/cdn-cgi/trace) aç.
+`warp=on` yazıyorsa tarayıcın WARP kullanıyor. Kendi sunucunu kullanıyorsan `ip=` satırında sunucunun adresini görürsün.
 
 ## Özellikler
 
 - **Uygulama bazında, canlı.** Çalışan uygulamalar yeniden başlatılmadan tünele girer ve çıkar.
-  Linux seçimlerini kaydeder ve programın yeni yoldan bağlanabilmesi için açık bağlantıları kapatmayı dener.
+  Linux seçimlerini kaydeder ve uygulamanın yeni yoldan bağlanabilmesi için açık bağlantıları kapatmayı dener.
 - **Tek adımda kurulum.** Windows'ta sıradan bir kurulum programı. Linux'ta ve sunucuda tek komut,
   artı bir eşleştirme kodu (WARP'ta o da yok).
 - **Tünel koruması.**
@@ -48,24 +63,6 @@ Tünelin çıkış noktası iki yerden biri olabilir:
 - **Sistemine uyar.** Windows'ta bildirim alanı simgesi ve kısayol. Linux’ta uygulama penceresi ve
   sistem tepsisi, KDE Plasma’da ayrıca pencere menüsü ve kısayol.
 - **Küçük ve açık.** Rust ile yazıldı, WireGuard üzerine kurulu, MIT / Apache-2.0 çift lisanslı.
-
-## Hızlı başlangıç
-
-| | |
-|---|---|
-| **Windows 10/11** | **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)**'yi indir ve çalıştır. *Cloudflare WARP*'ı seç ya da sunucunun kodunu yapıştır, sonra *Kur*. |
-| **Linux** | `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh \| bash` <br>Parolanı gir. WARP otomatik olarak kurulur. |
-| **Kendi sunucun** (isteğe bağlı) | Debian/Ubuntu bir VPS'te: `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh \| sudo bash` <br>Eşleştirme kodunu (ve QR kodunu) yazdırır. |
-
-Sonra:
-
-- **Windows:** bir programdayken **`Ctrl+Alt+V`**'ye bas ya da simgenin menüsünden *Çalışan bir
-  programı tünele al*'ı seç.
-- **KDE Plasma:** **`Meta+Alt+V`**'ye bas ya da başlık çubuğuna sağ tıkla → *Programı tünele al / tünelden çıkar*.
-- **Herhangi bir Linux masaüstü:** Uygulamalar menüsünden **Sideroute**’u aç → *Çalışan bir programı tünele al*. Programı kaydetmek için işaretle. Doğrudan bağlantı için işareti kaldır.
-
-Çalıştığını kontrol etmek için tüneldeki bir tarayıcıda https://www.cloudflare.com/cdn-cgi/trace
-adresini aç. WARP'ta `warp=on` yazar; kendi sunucunda `ip=` sunucunun adresini gösterir.
 
 ## Nasıl çalışır
 
@@ -109,7 +106,7 @@ flowchart LR
 İstediğin zaman geçiş yapabilirsin:
 
 - **Windows:** simge menüsünden *Cloudflare WARP kullan* ya da *Sunucumla eşleştir*.
-- **Linux:** Sideroute → *Diğer* → *Cloudflare WARP kullan* veya *Sunucumla eşleştir*. Kodu yapıştır ve masaüstündeki parola penceresinden onayla.
+- **Linux:** Sideroute → *Gelişmiş seçenekler* → *Cloudflare WARP kullan* veya *Sunucumla eşleştir*. Kodu yapıştır ve masaüstündeki parola penceresinden onayla.
 
 ## Kullanım
 
@@ -141,10 +138,22 @@ Anahtarları ve ayarları da silmek için `SiderouteSetup.exe uninstall --quiet 
 
 ### Linux
 
+**Sideroute**’u aç ve istediğin uygulamayı işaretle. Pencereyi kapatsan da seçimin geçerli kalır.
+Uygulamayı göremiyorsan önce masaüstü menüsünden aç. Plasma 6’da uygulama içindeyken
+**Meta+Alt+V** tuşlarını da kullanabilirsin.
+
+#### Gelişmiş seçenekler
+
+**Ayrıntılar** her uygulamanın süreçlerini ve açık TCP ve UDP soketlerini gösterir. Etiketler
+yönlendirme kuralını belirtir. Paketlerin ulaştığını doğrulamaz. Sabit bir hedefi olmayan UDP
+soketinin rotası hedefe göre değişebilir. Bu ekranı paylaşma. Sunucu değiştirmek veya adresleri
+gizlenmiş bir rapor almak için **Gelişmiş seçenekler**’i aç.
+
 ```bash
 sideroute toggle firefox      # süreç adı veya PID ile; geri almak için tekrar
-sideroute run discord         # bir programı doğrudan tünelin içinde başlat
+sideroute run discord         # bir uygulamayı doğrudan tünelin içinde başlat
 sideroute status              # tünel durumu ve içindeki uygulamalar
+sideroute status --verbose    # süreçler, adresler ve yönlendirme kuralları
 sideroute off                 # tüm uygulamaları geri al ve tüneli kapat
 sideroute pair                # bir sunucuyla eşleştir ya da WARP için Enter
 sideroute report              # IP adresleri gizlenmiş bağlantı raporu
@@ -164,28 +173,37 @@ silmez. Kendi sunucunu kullanıyorsan cihazın yetkisini sunucudan da kaldır.
 
 Desteklenen masaüstlerinde oturum açınca tepsi simgesi görünür. Standart GNOME’da uygulama
 penceresini kullan. Plasma 6’da **Meta+Alt+V** ve başlık çubuğu menüsü de var. Pencereyi
-kapatınca yönlendirme sürer. *Diğer → Çık* seçeneği, Sideroute’u veya oturumunu yeniden
-açana kadar doğrudan bağlantıya döner. *Tüm programları doğrudan bağla* (`sideroute off`) listeyi
+kapatınca yönlendirme sürer. *Gelişmiş seçenekler → Çık* seçeneği, Sideroute’u veya oturumunu yeniden
+açana kadar doğrudan bağlantıya döner. *Seçimleri temizle ve tüm uygulamaları doğrudan bağla* (`sideroute off`) listeyi
 temizler. Kaldırma işlemi seçimleri, otomatik başlatmayı ve yerel eşleştirmeyi de siler.
 
-Sideroute çalıştırılabilir dosya yollarını, Flatpak kimliklerini, sürümden bağımsız Snap programlarını
-ve AppImage yollarını `~/.config/sideroute/apps.json` içinde saklar. Her programın kendi systemd
-biriminde açılması için masaüstü menüsünü kullan. Ortak yorumlayıcılar, terminalle aynı birimdeki
-programlar ve harici yardımcılar algılanmayabilir. Dosyayı taşırsan tekrar seçmen gerekebilir.
+Sideroute seçimlerini `~/.config/sideroute/apps.json` içinde saklar. Eşleşen masaüstü birimlerini,
+Flatpak kimliklerini, Snap paketlerini ve tanıdığı kurulum klasörlerini gruplar. Discord başlatıcısı
+ve sürüme göre değişen medya yardımcıları buna dahildir. Adında sürüm numarası olan AppImage
+dosyalarını aynı klasörde yenileyebilirsin. Diğer uygulamalarda dosya yolu kullanılır. Dosya taşınırsa
+veya adı değişirse **Ayrıntılar**’ı denetle. Ortak yorumlayıcılar, terminal oturumları ve uygulamanın
+kullanıcı birimleri dışında başlatılan yardımcılar algılanmayabilir.
 
-**Yeniden açılan program tünele taşınmadan önce doğrudan bağlanabilir.** Kullanıcı servisi yeni
-systemd birimlerini dinler ve kaçırdığı açılışları dört saniyede bir denetler. Ubuntu 24.04 sanal
-makinesinde menüden açılan Firefox’un süreç başlangıcından tünele taşınmasına kadar GNOME’da
-56–95 ms, Plasma’da 28–57 ms geçti (saat çözünürlüğü 10 ms). Bu ölçümler üst sınır değildir.
-Taşıma sonrasında internete açık TCP ve UDP bağlantılarını kapatmayı dener. Gönderilmiş veriler geri alınamaz ve
-bazı bağlantılar açık kalabilir. İlk bağlantıdan itibaren tüneli kullanmak için programı tamamen
-kapatıp `sideroute run KOMUT` ile başlat.
+**Yeni bir süreç algılanmadan önce doğrudan bağlanabilir.** Kullanıcı servisi yeni birimleri dinler
+ve saniyede bir yeniden tarar. İnternete açık TCP bağlantılarını yenilemeyi ve sabit hedefi olmayanlar
+dahil açık UDP soketlerini yönlendirmeyi dener. Erişim kısıtlamaları bunu engelleyebilir. Gönderilmiş
+veriler geri alınamaz. İlk bağlantıdan itibaren tüneli kullanmak için uygulamayı tamamen kapatıp
+`sideroute run KOMUT` ile başlat. Alt süreçler aynı rotayı devralır.
 
 Flatpak, Snap ve AppImage uygulamalarında ayrı ağ ad alanları, erişim
 kısıtlamaları ve harici ağ servisleri geçişi engelleyebilir. Çıkış adresini uygulamada doğrula.
+Bazı QUIC istemcileri UDP paketlerini toplu gönderir. İlk ağ arayüzünde gönderim sağlama toplamı
+desteği olmayan bir sanal makinede curl’ün toplu HTTP/3 gönderimleri başarısız oldu. Tek tek
+gönderilen QUIC paketleri çalıştı.
 Tünel açıkken başka VPN kullanmaktan veya nftables kurallarını silmekten kaçın.
 
 ### Sunucun
+
+Debian veya Ubuntu sunucunda bu komutu çalıştır. Kurulum sonunda eşleştirme kodunu ve QR kodunu görürsün.
+
+```sh
+curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh | sudo bash
+```
 
 ```bash
 sudo sideroute-server pair            # yeni eşleştirme kodu (--name ETİKET, --ttl DAKİKA)
@@ -206,8 +224,7 @@ sudo sideroute-server status
 ## SSS
 
 **Uygulamaları yeniden başlatmak gerekiyor mu?**
-Hayır. Açık bağlantıları bir kez kapatılır ve hemen yeni yoldan yeniden bağlanırlar. Süren bir
-indirme veya görüşme yeniden başlayabilir.
+Genellikle hayır. İndirme veya görüşme yeniden bağlanabilir. Linux’ta eski rotayı kullanmaya devam eden bir bağlantı varsa uygulamayı yeniden başlat.
 
 **İnterneti yavaşlatır mı?**
 Yalnızca tüneldeki uygulamalar sunucu veya WARP üzerinden biraz daha uzun bir yol izler. WireGuard'ın
@@ -239,7 +256,7 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
   (doğrudan tünelden, Sideroute'un proxy'sinden ve tünelsiz) ve tüneldeki programların bağlantılarından
   tüneli atlayan olup olmadığının kontrolü var; kayıtlar da ekli. Bir sorun bildirirken ekle; kendi
   IP adresin raporda gizlenir.
-- **Linux:** *Diğer* → *Sorun giderme raporu* veya `sideroute report`, doğrudan ve etkin tünel üzerinden
+- **Linux:** *Gelişmiş seçenekler* → *Sorun giderme raporu* veya `sideroute report`, doğrudan ve etkin tünel üzerinden
   Cloudflare’a giden HTTPS isteklerini karşılaştırır. Adresleri, adları, anahtarları ve ham günlükleri
   içermez. WARP kurulamazsa pencereden yeniden dene veya kendi sunucunla eşleştir.
 - **Tünele alınan bir uygulama yüklenmiyorsa:** onu tamamen kapat (bildirim alanından da) ve listede

@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>Per-app VPN for Windows and Linux.</b><br>
-  Send just the apps you choose through a tunnel, while they keep running. Everything else stays on
-  your normal connection.
+  Let your browser use the VPN while your games stay on your normal connection.
+  Change your choices without closing either app.
 </p>
 
 <p align="center">
@@ -21,16 +21,31 @@
 
 ---
 
-Your browser should go through a VPN, but your games, downloads and video calls should not? A normal
-VPN is all or nothing. **Sideroute works per app**: press a key in a program and from then on only
-that program's traffic goes through the tunnel. Press it again and it connects directly again. The
-program keeps running.
+## Quick start
 
-The tunnel can end at:
+Start with free Cloudflare WARP. You don’t need a server.
+You can also [set up your own server](#your-server).
 
-- **Cloudflare WARP:** free, nothing to set up. The Linux installer uses WARP by default.
-- **Your own server:** any cheap VPS, one command to install. Your traffic only ever passes through
-  a machine you control.
+**Windows 10/11** — Download and run [SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest/download/SiderouteSetup.exe).
+Choose *Cloudflare WARP* or paste your server’s code, then click *Install*.
+In the app you want to use with the VPN, press **Ctrl+Alt+V**. Press it again to switch back.
+
+**Linux** — Open a terminal as your regular user. Run this command and enter your password
+when prompted. The installer sets up WARP automatically.
+
+```sh
+curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh | bash
+```
+
+1. Open the app you want to use with the VPN, then open **Sideroute** from your applications menu.
+2. Check the app under **Other running apps**. You can type its name in **Find an app…**.
+3. Sideroute saves your choice and moves the app to **Using Sideroute**. Uncheck it to switch back to your normal connection.
+
+On KDE Plasma 6, you can also press **Meta+Alt+V** in the app or right-click its title bar and choose
+*Toggle Sideroute for this app*.
+
+To check WARP, open [Cloudflare’s connection details](https://www.cloudflare.com/cdn-cgi/trace)
+in your selected browser. Look for `warp=on`. If you use your own server, look for its address next to `ip=`.
 
 ## Features
 
@@ -47,24 +62,6 @@ The tunnel can end at:
 - **Fits in.** A notification-area icon and a hotkey on Windows. A Linux desktop window and tray menu, plus a
   window-menu entry and hotkey on KDE Plasma.
 - **Small and open.** Written in Rust, built on WireGuard, dual-licensed MIT / Apache-2.0.
-
-## Quick start
-
-| | |
-|---|---|
-| **Windows 10/11** | Download **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)** and run it. Choose *Cloudflare WARP* or paste your server's code, then *Install*. |
-| **Linux** | `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh \| bash` <br>Enter your password. WARP is set up automatically. |
-| **Own server** (optional) | On a Debian/Ubuntu VPS: `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh \| sudo bash` <br>It prints the pairing code (and a QR code). |
-
-Then:
-
-- **Windows:** press **`Ctrl+Alt+V`** in a program, or use the tray icon's menu → *Route a running
-  program*.
-- **KDE Plasma:** press **`Meta+Alt+V`**, or right-click the title bar → *Route through Sideroute*.
-- **Linux, any desktop:** open **Sideroute** from Applications → *Route a running program*. Check a program to remember it. Uncheck it to connect directly.
-
-To check that it works, open https://www.cloudflare.com/cdn-cgi/trace in a tunneled browser. With
-WARP it shows `warp=on`; with your own server, `ip=` shows the server's address.
 
 ## How it works
 
@@ -108,7 +105,7 @@ flowchart LR
 You can switch any time:
 
 - **Windows:** use the tray menu (*Use Cloudflare WARP* / *Pair with my server*).
-- **Linux:** open Sideroute → *More* → *Use Cloudflare WARP* or *Pair with my server*. Paste your code and authorize the change in the desktop password prompt.
+- **Linux:** open Sideroute → *Advanced options* → *Use Cloudflare WARP* or *Pair with my server*. Paste your code and authorize the change in the desktop password prompt.
 
 ## Using it
 
@@ -140,10 +137,22 @@ Use `SiderouteSetup.exe uninstall --quiet --purge` to also delete keys and setti
 
 ### Linux
 
+Open **Sideroute** and check an app to use the VPN. Closing the window keeps your choices active.
+If an app is missing, open it from the desktop menu first. On Plasma 6 you can also press
+**Meta+Alt+V** in the app.
+
+#### Advanced options
+
+**Details** shows each app’s processes and live TCP and UDP sockets. The labels describe the
+socket’s routing policy, not a test of delivery. Unconnected UDP can use different routes for
+different destinations. Keep this view private. Use **Advanced options** to change servers or
+create a masked troubleshooting report.
+
 ```bash
 sideroute toggle firefox      # by process name or PID; again to switch back
-sideroute run discord         # start a program directly inside the tunnel
+sideroute run discord         # start an app directly inside the tunnel
 sideroute status              # tunnel state and which apps are in it
+sideroute status --verbose    # processes, endpoints and routing policy
 sideroute off                 # switch every app back and stop the tunnel
 sideroute pair                # pair with a server, or press Enter for WARP
 sideroute report              # masked connectivity report
@@ -164,28 +173,35 @@ On your own server, also revoke the device.
 
 The tray starts at login where supported. On stock GNOME use the application window.
 Plasma 6 also has **Meta+Alt+V** and the title-bar menu. Closing the window keeps routing active.
-*More → Quit* connects directly until you reopen Sideroute or log in again.
-*Route all programs directly* (`sideroute off`) clears the list. Uninstall also removes saved
+*Advanced options → Quit* connects directly until you reopen Sideroute or log in again.
+*Clear selections and connect all apps directly* (`sideroute off`) clears the list. Uninstall also removes saved
 choices, login startup and the local pairing.
 
-Sideroute remembers executable paths, Flatpak IDs, Snap binaries across revisions and AppImage
-paths in `~/.config/sideroute/apps.json`. Start programs from the desktop menu so each gets its own
-systemd unit. Shared interpreters, programs inside a terminal's unit and external helpers may
-not be detected. Moving an executable can require selecting it again.
+Sideroute saves choices in `~/.config/sideroute/apps.json`. It groups matching desktop units,
+Flatpak IDs, Snap packages and recognized installation folders, including Discord’s launcher
+and versioned media helpers. AppImages with a version suffix can be replaced in the same folder.
+Other apps use their executable path. Check **Details** after a move or rename. A shared
+interpreter, a terminal session or a helper activated outside the app’s user units can escape detection.
 
-**New launches can connect directly before Sideroute moves them.** The user service listens for
-new systemd units and checks again every four seconds for missed launches.
-In an Ubuntu 24.04 VM, Firefox menu launches took 56–95 ms on GNOME and 28–57 ms on Plasma
-from process start to joining the tunnel (10 ms clock resolution). Delays can be longer.
-Sideroute tries to close established public TCP and UDP connections after the move. This cannot undo traffic already sent
-or reliably close every socket. For first-connection protection, fully exit the program and start
-it with `sideroute run COMMAND` so it inherits the tunnel from the start.
+**A new process can connect directly before detection.** The user service listens for new units
+and rescans every second. It tries to reconnect public TCP sockets and change the route of
+existing UDP sockets, including those without a fixed peer. Sandbox restrictions can prevent
+this, and data already sent cannot be recalled. To cover the first connection, exit the app
+completely and use `sideroute run COMMAND`. Children inherit the route.
 
 Separate network namespaces, sandbox permissions and
-external network services can prevent complete switching for Flatpak, Snap or AppImage programs.
+external network services can prevent complete switching for Flatpak, Snap or AppImage apps.
+Some QUIC clients batch UDP packets. In a VM without transmit checksum offload on the
+original interface, curl’s HTTP/3 batches failed while individual QUIC datagrams worked.
 Check the exit address in the app. Avoid combining VPNs or flushing nftables while routing.
 
 ### Your server
+
+Run this command on your Debian or Ubuntu server. The installer displays a pairing code and a QR code.
+
+```sh
+curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh | sudo bash
+```
 
 ```bash
 sudo sideroute-server pair            # new pairing code (--name LABEL, --ttl MINUTES)
@@ -205,8 +221,7 @@ sudo sideroute-server status
 ## FAQ
 
 **Do apps have to be restarted?**
-No. Their open connections are closed once, and they reconnect through the new route right away. A
-running download or call may restart.
+Usually no. A download or call may reconnect. On Linux, restart the app if a connection stays on the old route.
 
 **Does it slow things down?**
 Only the tunneled apps take the longer path through the server or WARP. WireGuard itself adds very
@@ -239,7 +254,7 @@ A VPN that captures all traffic on the same computer has not been tested togethe
   (directly through the tunnel, through Sideroute's proxy, and without the tunnel), checks whether
   any connection of a tunneled program bypasses the tunnel, and includes the logs. Attach it when
   you open an issue; your own IP address is masked in it.
-- **Linux:** *More* → *Troubleshooting report* or `sideroute report` compares Cloudflare HTTPS requests
+- **Linux:** *Advanced options* → *Troubleshooting report* or `sideroute report` compares Cloudflare HTTPS requests
   directly and through an active tunnel. It omits addresses, names, keys and raw logs. If WARP
   setup fails, retry from the window or pair with your own server.
 - **An app does not load after being moved:** quit it completely (also from the notification area)

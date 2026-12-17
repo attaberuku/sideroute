@@ -22,14 +22,16 @@ def t(en, tr):
     return tr if QLocale.system().language() == QLocale.Language.Turkish else en
 
 
-ROUTE = t("Route a running program", "Çalışan bir programı tünele al")
-EMPTY = t("Choose a program below to keep it in the tunnel.", "Tünelde kalması için aşağıdan bir program seçin.")
-REMOVE = t("Tunnel on · saved programs", "Tünel açık · kayıtlı programlar")
+DETAILS = t("Details", "Ayrıntılar")
+ADVANCED = t("Advanced options", "Gelişmiş seçenekler")
+ROUTE = t("Other running apps", "Çalışan diğer uygulamalar")
+EMPTY = t("Choose an app below to use Sideroute.", "Sideroute ile bağlanacak uygulamayı aşağıdan seçin.")
+REMOVE = t("Using Sideroute", "Sideroute kullananlar")
 PAIR = t("Pair with my server", "Sunucumla eşleştir")
 WARP = t("Use Cloudflare WARP", "Cloudflare WARP kullan")
-OFF = t("Route all programs directly", "Tüm programları doğrudan bağla")
+OFF = t("Clear selections and connect all apps directly", "Seçimleri temizle ve tüm uygulamaları doğrudan bağla")
 REPORT = t("Troubleshooting report", "Sorun giderme raporu")
-QUIT = t("Quit (programs connect directly)", "Çık (programlar doğrudan bağlanır)")
+QUIT = t("Quit (apps connect directly)", "Çık (uygulamalar doğrudan bağlanır)")
 
 
 def desktop_palette(app):
@@ -151,11 +153,13 @@ class Desktop(QWidget):
         self.status.setWordWrap(True)
         titles.addWidget(self.status)
         header.addLayout(titles, 1)
-        more = QPushButton(t("More", "Diğer"))
+        details = QPushButton(DETAILS)
+        details.clicked.connect(self.details)
+        header.addWidget(details)
+        layout.addLayout(header)
+        more = QPushButton(ADVANCED)
         self.options = QMenu(more)
         more.setMenu(self.options)
-        header.addWidget(more)
-        layout.addLayout(header)
         self.setup = QPushButton(WARP)
         self.setup.clicked.connect(self.warp)
         self.setup.hide()
@@ -169,7 +173,7 @@ class Desktop(QWidget):
         label.setObjectName("section")
         layout.addWidget(label)
         self.search = QLineEdit()
-        self.search.setPlaceholderText(t("Find a program…", "Program ara…"))
+        self.search.setPlaceholderText(t("Find an app…", "Uygulama ara…"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
         layout.addWidget(self.search)
@@ -178,6 +182,7 @@ class Desktop(QWidget):
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
+        layout.addWidget(more)
         for view, title in [(self.available, ROUTE), (self.active, REMOVE)]:
             view.setAccessibleName(title)
             view.setIconSize(QSize(28, 28))
@@ -240,13 +245,13 @@ class Desktop(QWidget):
     def render(self, state):
         provider = "Cloudflare WARP" if state["warp"] else t("My server", "Sunucum")
         status = {
-            "unknown": t("Helper unavailable. Run the installer again.", "Yardımcıya ulaşılamıyor. Kurulumu tekrarlayın."),
-            "broken": t("Routing interrupted. Check More → Troubleshooting report.", "Yönlendirme kesildi. Diğer → Sorun giderme raporuna bakın."),
-            "unpaired": t("Choose WARP or pair a server under More.", "Diğer menüsünden WARP seçin veya sunucu eşleştirin."),
+            "unknown": t("Sideroute service unavailable. Run the installer again.", "Sideroute hizmetine ulaşılamıyor. Kurulumu tekrarlayın."),
+            "broken": t("Some apps may be connecting directly.", "Bazı uygulamalar doğrudan bağlanıyor olabilir."),
+            "unpaired": t("Choose WARP below or pair with your server in Advanced options.", "Aşağıdan WARP’ı seçin veya Gelişmiş seçenekler’den sunucunuzla eşleştirin."),
             "down": t("Ready", "Hazır") + " · " + provider,
-            "waiting": t("Connecting… Check your network if this continues", "Bağlanıyor… Uzun sürerse ağınızı denetleyin") + " · " + provider,
+            "waiting": t("Connecting…", "Bağlanıyor…") + " · " + provider,
             "connected": t("Connected", "Bağlı") + " · " + provider,
-            "stale": t("No answer. Check your network", "Yanıt yok. Ağınızı denetleyin") + " · " + provider,
+            "stale": t("No response. Check your connection.", "Yanıt yok. Bağlantınızı kontrol edin.") + " · " + provider,
         }[state["health"]]
         self.setup.setVisible(state["health"] == "unpaired")
         self.status.setText(status)
@@ -269,7 +274,7 @@ class Desktop(QWidget):
                 menu = self.menu
             else:
                 menu = self.menu.addMenu(ROUTE)
-                menu.addAction(t("Search…", "Ara…"), self.present)
+                menu.addAction(self.search.placeholderText(), self.present)
             previous = view.currentRow()
             view.clear()
             rows = []
@@ -277,16 +282,17 @@ class Desktop(QWidget):
                 alias = key.partition(":")[2].split("/")[0]
                 entry = (self.entries.get(alias.casefold()) or self.entries.get(binary.casefold())
                          or self.entries.get(binary.casefold().removesuffix("-bin")))
-                if not entry and not active and not key.startswith("image:"):
+                if not entry and not active and not key.startswith(("image:", "appimage:")):
                     continue
-                name, icon = entry or (binary, "")
+                fallback = binary if key.startswith(("image:", "appimage:")) else t("Other app", "Diğer uygulama")
+                name, icon = entry or (fallback, "")
                 rows.append((name, icon, key, pid))
             for name, icon, key, pid in sorted(rows):
                 if sum(r[0] == name for r in rows) > 1:
-                    name += " · " + (str(pid) if pid else key)
+                    name += " · " + str(1 + sum(view.item(i).text().startswith(name + " · ") for i in range(view.count())))
                 if not pid:
                     name += t(" · next launch", " · sonraki açılışta")
-                if not icon and pid and key.startswith("image:"):
+                if not icon and pid and key.startswith(("image:", "appimage:")):
                     try:
                         mount = next(p for p in Path(f"/proc/{pid}/exe").readlink().parents
                                      if p.name.startswith(".mount_"))
@@ -319,7 +325,7 @@ class Desktop(QWidget):
             item.setHidden(self.search.text().casefold() not in item.text().casefold())
             visible |= not item.isHidden()
         self.hint.setText(t("No matches. Try another name.", "Sonuç yok. Başka bir ad deneyin.")
-                          if self.search.text() else t("Open a program to see it here.", "Burada görmek için bir program açın."))
+                          if self.search.text() else t("Open an app to see it here.", "Açtığınız uygulamalar burada görünür."))
         self.hint.setVisible(not visible)
 
     def choose(self, item):
@@ -330,6 +336,47 @@ class Desktop(QWidget):
 
     def quit_direct(self):
         self.run(["pause"], after=self.stop)
+
+    def details(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(DETAILS)
+        dialog.resize(760, 530)
+        layout = QVBoxLayout(dialog)
+        title = QLabel(t("Processes and connections · routing policy",
+                         "Süreçler ve bağlantılar · yönlendirme kuralları"))
+        title.setObjectName("section")
+        layout.addWidget(title)
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        layout.addWidget(view)
+        options = QPushButton(ADVANCED)
+        menu = QMenu(options)
+        for text, action in self.actions[:3]:
+            menu.addAction(text, action)
+        options.setMenu(menu)
+        layout.addWidget(options)
+        process = QProcess(dialog)
+
+        def update():
+            data = bytes(process.readAllStandardOutput()).decode(errors="replace")
+            scroll = view.verticalScrollBar()
+            pos = scroll.value()
+            view.setPlainText(data.strip() or t("No data available.", "Veri yok."))
+            scroll.setValue(pos)
+
+        def refresh():
+            if process.state() == QProcess.ProcessState.NotRunning:
+                process.start(CLI, ["status", "--verbose"])
+
+        process.finished.connect(update)
+        timer = QTimer(dialog)
+        timer.timeout.connect(refresh)
+        timer.start(3000)
+        refresh()
+        dialog.exec()
+        timer.stop()
+        process.kill()
+        dialog.deleteLater()
 
     def report(self):
         self.run(["report"], after=self.show_report)
@@ -354,7 +401,7 @@ class Desktop(QWidget):
                 "Direct HTTPS": "Doğrudan HTTPS", "Tunnel HTTPS": "Tünel üzerinden HTTPS",
                 "OK, IP masked": "Başarılı, IP gizli", "Same exit IP": "Çıkış IP’si aynı",
                 "no answer": "yanıt yok", "true": "evet", "false": "hayır",
-                "skipped (route a program first)": "atlandı (önce bir programı tünele alın)",
+                "skipped (select an app first)": "atlandı (önce bir uygulama seçin)",
             }.items():
                 report = report.replace(en, tr)
         view.setPlainText(report)
@@ -366,7 +413,7 @@ class Desktop(QWidget):
         dialog.exec()
 
     def pair(self):
-        code, ok = QInputDialog.getText(self, PAIR, t("Paste pairing code", "Eşleştirme kodunu yapıştır"),
+        code, ok = QInputDialog.getText(self, PAIR, t("Paste the pairing code from your server.", "Sunucunuzdaki eşleştirme kodunu yapıştırın."),
                                         QLineEdit.EchoMode.Password)
         if ok and code.strip():
             self.run(["/usr/local/bin/sideroute-helper", "pair"], code.strip())
@@ -401,8 +448,8 @@ class Desktop(QWidget):
             box = QMessageBox(self)
             box.setWindowTitle(t("Sideroute warning", "Sideroute uyarısı"))
             box.setTextFormat(Qt.TextFormat.PlainText)
-            box.setText(t("Action failed. Check your connection and setup under More.",
-                          "İşlem başarısız. Bağlantınızı ve Diğer menüsündeki ayarları denetleyin."))
+            box.setText(t("Action failed. Check your connection. For a troubleshooting report, open Advanced options.",
+                          "İşlem başarısız oldu. Bağlantınızı kontrol edin. Sorun giderme raporu için Gelişmiş seçenekler’i açın."))
             box.setDetailedText(err)
             box.exec()
         elif self.after:

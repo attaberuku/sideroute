@@ -65,6 +65,11 @@ window.render(dict(health="connected", warp=True, active={"/firefox": ["Firefox"
 window.show()
 app.processEvents()
 assert not window.grab().isNull()
+labels = (window.active_title.text(), window.available.accessibleName(), window.search.placeholderText())
+assert labels == ui.t(("Using Sideroute", "Other running apps", "Find an app…"),
+                      ("Sideroute kullananlar", "Çalışan diğer uygulamalar", "Uygulama ara…"))
+assert not window.findChildren(ui.QPlainTextEdit)
+assert {ui.DETAILS, ui.ADVANCED} <= {b.text() for b in window.findChildren(ui.QPushButton)}
 assert window.available.count() == 2
 assert "6452" not in window.available.item(1).text()
 assert window.active.item(0).checkState() == ui.Qt.CheckState.Checked
@@ -73,6 +78,7 @@ assert window.available.item(0).isHidden() and not window.available.item(1).isHi
 window.available.itemClicked.emit(window.available.item(1))
 window.active.itemClicked.emit(window.active.item(0))
 menu = next(a.menu() for a in window.menu.actions() if a.text() == ui.ROUTE)
+assert menu.actions()[0].text() == window.search.placeholderText()
 menu.actions()[1].trigger()
 for text in (ui.WARP, ui.REPORT, ui.OFF, ui.QUIT):
     next(a for a in window.menu.actions() if a.text() == text).trigger()
@@ -125,6 +131,7 @@ test "$(cat "$HOME/.config/sideroute/apps.json")" = '{}'
 if grep -q app-sideroute.slice "/proc/$pid/cgroup"; then exit 1; fi
 kill "$pid" || true
 wait "$scope" || true
+bash tests/linux-app.sh
 sideroute uninstall
 test ! -e "$HOME/.config/sideroute/apps.json"
 sudo test ! -e /etc/sideroute/private.key
