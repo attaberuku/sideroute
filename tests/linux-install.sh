@@ -138,7 +138,12 @@ server_install
 sudo sideroute-server pair --no-qr | awk '/^    sr1:/{print $1}' |
     sudo env -u SUDO_UID SIDEROUTE_CONFIG_DIR=/run/sr-client target/debug/sideroute-helper pair
 sudo sideroute-server status | grep -q '1 paired'
+sudo touch /var/lib/sideroute/keep-me
 sudo bash server/install.sh --uninstall --purge
+sudo test -f /var/lib/sideroute/keep-me
+sudo test ! -e /var/lib/sideroute/state.json
+sudo rm /var/lib/sideroute/keep-me
+sudo rmdir /var/lib/sideroute
 sudo test ! -e /etc/sideroute/server.key
 test ! -e /usr/local/bin/sideroute-server
 sudo env -u SUDO_UID SIDEROUTE_CONFIG_DIR=/run/sr-client target/debug/sideroute-helper unpair

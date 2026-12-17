@@ -62,7 +62,8 @@ if [ "$UNINSTALL" = 1 ]; then
     if [ "$PURGE" = 1 ]; then
         rm -f /etc/sideroute/{server.json,server.key,tls.crt.der,tls.key.der}
         rmdir /etc/sideroute 2>/dev/null || true
-        rm -rf /var/lib/sideroute
+        rm -f /var/lib/sideroute/state.{json,lock,tmp}
+        rmdir /var/lib/sideroute 2>/dev/null || true
         say "removed, including keys and paired devices"
     else
         say "removed (keys and devices kept in /etc/sideroute and /var/lib/sideroute; --purge deletes them)"
