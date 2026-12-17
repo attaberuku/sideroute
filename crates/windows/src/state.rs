@@ -113,8 +113,8 @@ impl Routes {
         if routes.apps.iter().any(|a| !crate::procs::allowed(a) && !routes.images.get(a).is_some_and(|p|
             crate::scope::local(p) && crate::procs::allowed(crate::scope::file(p)) && crate::scope::rule(p) == *a)) ||
             routes.related.values().flatten().any(|p| !crate::procs::helper_path(p)) {
-            return Err(crate::i18n::t("Invalid program list. Choose Route all programs directly to reset it.",
-                                      "Program listesi geçersiz. Sıfırlamak için Tüm programları doğrudan bağla seçeneğini kullan.").into());
+            return Err(crate::i18n::t("Invalid app list. Choose Route all apps directly to reset it.",
+                                      "Uygulama listesi geçersiz. Sıfırlamak için Tüm uygulamaları doğrudan bağla seçeneğini kullan.").into());
         }
         Ok(routes)
     }

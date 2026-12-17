@@ -127,7 +127,7 @@ fn main() -> std::process::ExitCode {
             Some(p) => app::toggle(p).map(|on| {
                 println!("{p}: {}", if on { "through the tunnel" } else { "direct" });
             }),
-            None => Err("usage: Sideroute.exe toggle <program.exe>".into()),
+            None => Err("usage: Sideroute.exe toggle <app.exe>".into()),
         },
         "off" => app::off(),
         "diag" | "report" => {
@@ -143,7 +143,7 @@ fn main() -> std::process::ExitCode {
                 Err(_) => println!("paired: no"),
             }
             let apps = state::apps();
-            println!("programs in the tunnel: {}", if apps.is_empty() { "none".into() } else { apps.join(", ") });
+            println!("apps in the tunnel: {}", if apps.is_empty() { "none".into() } else { apps.join(", ") });
             println!("ProxiFyre: {}", if redirect::installed() { "installed" } else { "missing" });
             Ok(())
         }
@@ -151,7 +151,7 @@ fn main() -> std::process::ExitCode {
             println!("Sideroute {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        _ => Err("usage: Sideroute.exe [pair <CODE|warp> | toggle <program.exe> | status | off | diag]".into()),
+        _ => Err("usage: Sideroute.exe [pair <CODE|warp> | toggle <app.exe> | status | off | diag]".into()),
     };
     finish(res, false)
 }

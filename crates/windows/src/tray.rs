@@ -114,11 +114,11 @@ fn look() -> (HICON, String) {
         Health::Error => format!("Sideroute: {detail}"),
     };
     let line2 = if apps.is_empty() {
-        t("No programs in the tunnel", "Tünelde program yok").to_string()
+        t("No apps in the tunnel", "Tünelde uygulama yok").to_string()
     } else {
         t1("In the tunnel: {}", "Tünelde: {}", &apps.len().to_string())
     };
-    // icon resources (windows/app.rc): 2 idle, 3 programs tunneled, 4 problem
+    // icon resources (windows/app.rc): 2 idle, 3 apps tunneled, 4 problem
     let i = match health {
         Health::Connected if !apps.is_empty() => 1,
         Health::NoAnswer | Health::Error => 2,
@@ -251,8 +251,8 @@ fn connect() {
             set_health(Health::NoAnswer, "");
             notify(
                 "Sideroute",
-                &t1("{} does not answer. Tunneled programs stay offline until it does.",
-                    "{} yanıt vermiyor. Tüneldeki programlar o yanıt verene kadar çevrimdışı kalır.", &via()),
+                &t1("{} does not answer. Tunneled apps stay offline until it does.",
+                    "{} yanıt vermiyor. Tüneldeki uygulamalar o yanıt verene kadar çevrimdışı kalır.", &via()),
                 true,
             );
         }
@@ -297,7 +297,7 @@ fn monitor() {
         if let Err(e) = result {
             if routing_error != e {
                 log::log(&format!("redirect: {e}"));
-                notify(t("Cannot route programs", "Programlar yönlendirilemiyor"), &e, true);
+                notify(t("Cannot route apps", "Uygulamalar yönlendirilemiyor"), &e, true);
                 routing_error = e;
             }
         } else {
@@ -332,8 +332,8 @@ fn spawn(f: impl FnOnce() + Send + 'static) {
 
 pub(crate) fn toggle(exe: String) {
     match app::toggle(&exe) {
-        Ok(true) => log::log("Program selected"),
-        Ok(false) => log::log("Program deselected"),
+        Ok(true) => log::log("App selected"),
+        Ok(false) => log::log("App deselected"),
         Err(e) => notify("Sideroute", &e, true),
     }
     refresh();
@@ -408,7 +408,7 @@ pub(crate) fn show_menu(hwnd: HWND, more: bool) {
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         if !more {
             if tunneled.is_empty() {
-                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("No programs in the tunnel", "Tünelde program yok")).as_ptr());
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("No apps in the tunnel", "Tünelde uygulama yok")).as_ptr());
             } else {
                 AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("In the tunnel (click to remove):", "Tünelde (çıkarmak için tıkla):")).as_ptr());
             }
@@ -419,17 +419,17 @@ pub(crate) fn show_menu(hwnd: HWND, more: bool) {
             for (i, a) in running.iter().enumerate().take(300) {
                 AppendMenuW(add, MF_STRING, ID_ADD + i, wide(&a.label.replace('&', "&&")).as_ptr());
             }
-            AppendMenuW(menu, MF_POPUP, add as usize, wide(t("Route a running program", "Çalışan bir programı tünele al")).as_ptr());
+            AppendMenuW(menu, MF_POPUP, add as usize, wide(t("Route a running app", "Çalışan bir uygulamayı tünele al")).as_ptr());
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("Active window: Ctrl+Alt+V", "Etkin pencere: Ctrl+Alt+V")).as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         }
         AppendMenuW(menu, MF_STRING, ID_PAIR_CLIPBOARD, wide(t("Pair with my server (code from clipboard)", "Sunucumla eşleştir (kod panoda)")).as_ptr());
         AppendMenuW(menu, MF_STRING, ID_WARP, wide(t("Use Cloudflare WARP (no server needed)", "Cloudflare WARP kullan (sunucu gerekmez)")).as_ptr());
-        AppendMenuW(menu, MF_STRING, ID_OFF, wide(t("Route all programs directly", "Tüm programları doğrudan bağla")).as_ptr());
+        AppendMenuW(menu, MF_STRING, ID_OFF, wide(t("Route all apps directly", "Tüm uygulamaları doğrudan bağla")).as_ptr());
         AppendMenuW(menu, MF_STRING, ID_REPORT, wide(t("Troubleshooting report", "Sorun giderme raporu")).as_ptr());
         AppendMenuW(menu, MF_STRING, ID_UPDATE, wide(t("Check for updates", "Güncellemeleri denetle")).as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(menu, MF_STRING, ID_QUIT, wide(t("Quit (programs connect directly)", "Çık (programlar doğrudan bağlanır)")).as_ptr());
+        AppendMenuW(menu, MF_STRING, ID_QUIT, wide(t("Quit (apps connect directly)", "Çık (uygulamalar doğrudan bağlanır)")).as_ptr());
         *s.menu_windows.lock().unwrap_or_else(|p| p.into_inner()) = windows;
 
         let mut pt = POINT { x: 0, y: 0 };
@@ -455,7 +455,7 @@ fn command(hwnd: HWND, id: usize) {
         ID_WARP => spawn(|| pair("warp".into())),
         ID_OFF => spawn(|| {
             match app::off() {
-                Ok(()) => notify(t("Tunnel off", "Tünel kapalı"), t("All programs connect directly.", "Tüm programlar doğrudan bağlanıyor."), false),
+                Ok(()) => notify(t("Tunnel off", "Tünel kapalı"), t("All apps connect directly.", "Tüm uygulamalar doğrudan bağlanıyor."), false),
                 Err(e) => notify("Sideroute", &e, true),
             }
             refresh();
@@ -498,7 +498,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_HOTKEY => {
             match procs::foreground_app() {
                 Some(exe) => spawn(move || toggle(exe)),
-                None => notify("Sideroute", t("No program window is active.", "Etkin bir program penceresi yok."), true),
+                None => notify("Sideroute", t("No app window is active.", "Etkin bir uygulama penceresi yok."), true),
             }
             0
         }
@@ -617,8 +617,8 @@ pub fn run(open: bool) -> Result<(), String> {
     if open { crate::window::show(hwnd); }
     if unsafe { RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V' as u32) } == 0 {
         log::log("hotkey Ctrl+Alt+V is taken");
-        notify("Sideroute", t("Ctrl+Alt+V is taken by another program; use the tray menu instead.",
-                               "Ctrl+Alt+V başka bir program tarafından kullanılıyor; simgenin menüsünü kullan."), false);
+        notify("Sideroute", t("Ctrl+Alt+V is taken by another app; use the tray menu instead.",
+                               "Ctrl+Alt+V başka bir uygulama tarafından kullanılıyor; simgenin menüsünü kullan."), false);
     }
     spawn(monitor);
     spawn(|| {
