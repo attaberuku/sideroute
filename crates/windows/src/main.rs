@@ -41,6 +41,8 @@ mod state;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod update;
+#[cfg(windows)]
 mod wg;
 #[cfg(windows)]
 mod wizard;
@@ -88,7 +90,7 @@ fn main() -> std::process::ExitCode {
             return ExitCode::SUCCESS;
         }
         "setup" if !args.iter().any(|a| a == "--quiet") => return finish(wizard::run(), true),
-        "setup" => return finish(quiet_setup(&args), false),
+        "setup" => return finish(quiet_setup(&args).inspect_err(|e| log::log(&format!("setup: {e}"))), false),
         "uninstall" => return finish(uninstall(args.iter().any(|a| a == "--quiet")), args.iter().all(|a| a != "--quiet")),
         _ if !admin => {
             eprintln!("run this from an administrator terminal");

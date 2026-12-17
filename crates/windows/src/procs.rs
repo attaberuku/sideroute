@@ -29,6 +29,10 @@ pub fn allowed(exe: &str) -> bool {
 }
 
 fn image_name(pid: u32) -> Option<String> {
+    image_path(pid)?.rsplit('\\').next().map(|n| n.to_lowercase())
+}
+
+pub fn image_path(pid: u32) -> Option<String> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
@@ -41,8 +45,7 @@ fn image_name(pid: u32) -> Option<String> {
         if ok == 0 {
             return None;
         }
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        path.rsplit('\\').next().map(|n| n.to_lowercase())
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
     }
 }
 

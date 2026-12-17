@@ -12,9 +12,11 @@ if ((Test-Path $bin) -or (Test-Path $data) -or (Test-Path $pf)) { throw 'Expecte
 Copy-Item $direct $selected
 function Invoke-App($file, $arguments) {
     Write-Host "Running $(Split-Path -Leaf $file) $arguments"
-    $p = Start-Process $file -ArgumentList $arguments -PassThru
+    $p = Start-Process $file -ArgumentList $arguments -PassThru -RedirectStandardError "$env:TEMP\sr-error.txt"
     if (!$p.WaitForExit(180000)) { throw 'Process did not exit' }
-    if ($p.ExitCode -ne 0) { throw "Process failed ($($p.ExitCode))" }
+    if ($p.ExitCode -ne 0) {
+        Get-Content "$env:TEMP\sr-error.txt" | ForEach-Object { $_ -replace '\b(\d+\.){3}\d+','[address]' }
+        throw "Process failed ($($p.ExitCode))" }
 }
 function Wait-Until($label, [scriptblock]$condition) {
     for ($i = 0; $i -lt 60; $i++) {
@@ -48,7 +50,6 @@ try {
     Write-Host 'SOCKS tunnel OK'
     $registration = (Get-FileHash "$data\warp.json").Hash
     Invoke-App $app 'toggle SrPicked.exe'
-    Start-Sleep 3
     Assert-Trace $selected on
     Assert-Trace $direct off
     Invoke-App $app 'toggle SrPicked.exe'

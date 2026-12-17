@@ -13,6 +13,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_DWORD, RegCloseKey,
@@ -31,13 +32,11 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 mod payload {
     pub const WIREGUARD_DLL: &[u8] = include_bytes!(concat!(env!("SIDEROUTE_PAYLOAD_DIR"), "/wireguard.dll"));
     pub const WIREGUARD_LICENSE: &[u8] = include_bytes!(concat!(env!("SIDEROUTE_PAYLOAD_DIR"), "/wireguard-nt-LICENSE.txt"));
-    pub const PROXIFYRE_SETUP: &[u8] = include_bytes!(concat!(env!("SIDEROUTE_PAYLOAD_DIR"), "/ProxiFyre-setup.exe"));
 }
 #[cfg(not(payload))]
 mod payload {
     pub const WIREGUARD_DLL: &[u8] = &[];
     pub const WIREGUARD_LICENSE: &[u8] = &[];
-    pub const PROXIFYRE_SETUP: &[u8] = &[];
 }
 
 const NOTICES: &str = include_str!("../../../windows/THIRD-PARTY-NOTICES.txt");
@@ -82,7 +81,7 @@ fn run_hidden(prog: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
-fn system32(exe: &str) -> String {
+pub fn system32(exe: &str) -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     format!(r"{root}\System32\{exe}")
 }
@@ -99,23 +98,49 @@ fn dotnet_ok() -> bool {
     r == 0 && v >= 461_808
 }
 
-/// Ends the tray (and any other Sideroute process except this one).
-fn stop_running() {
-    let _ = run_hidden(&system32("schtasks.exe"), &["/End", "/TN", TASK]);
-    let me = std::process::id();
-    for pid in procs::pids_of("Sideroute.exe") {
-        if pid == me {
-            continue;
-        }
-        unsafe {
-            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
-            if !h.is_null() {
-                TerminateProcess(h, 0);
-                CloseHandle(h);
-            }
-        }
+/// End only the installed tray. A setup download can have the same filename.
+fn stop_running() -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
+    let hwnd = unsafe { FindWindowW(wide(crate::tray::CLASS).as_ptr(), std::ptr::null()) };
+    if !hwnd.is_null() {
+        unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
     }
-    std::thread::sleep(std::time::Duration::from_millis(800)); // let the adapter go away
+    let busy = || procs::pids_of("Sideroute.exe").into_iter().any(|pid| {
+        pid != std::process::id() && procs::image_path(pid).is_some_and(|path| path.eq_ignore_ascii_case(&installed_exe().to_string_lossy()))
+    });
+    for i in 0..100 {
+        if !busy() { return Ok(()); }
+        if i == 30 { let _ = run_hidden(&system32("schtasks.exe"), &["/End", "/TN", TASK]); }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Err(t("Close Sideroute and try again.", "Sideroute'ı kapatıp tekrar dene.").into())
+}
+
+/// Fetch the original signed upstream installer into the protected directory.
+/// Pin the complete file before executing it, including after HTTPS redirects.
+fn install_filter() -> Result<(), String> {
+    const URL: &str = "https://github.com/wiresock/proxifyre/releases/download/v2.6.4/ProxiFyre-2.6.4-win-x64-setup.exe";
+    const SHA: &str = "afaf3ac8a2069f9653adb1b4a63b31d1edd8aa109ccdc367cf0d4462e78f5027";
+    let setup = install_dir().join("ProxiFyre-setup.exe");
+    let result = (|| {
+        run_hidden(&system32("curl.exe"), &["-q", "--proto", "=https", "-fsSL", "--retry", "2",
+            "--max-time", "120", "-o", &setup.to_string_lossy(), URL])
+            .map_err(|_| t("Could not download ProxiFyre. Check access to GitHub or install ProxiFyre 2.6.4 first, then retry.",
+                           "ProxiFyre indirilemedi. GitHub erişimini kontrol et veya önce ProxiFyre 2.6.4 kurup tekrar dene.").to_string())?;
+        let bytes = std::fs::read(&setup).map_err(|e| e.to_string())?;
+        if format!("{:x}", Sha256::digest(bytes)) != SHA {
+            return Err(t("ProxiFyre checksum mismatch. Download the latest Sideroute setup and try again.",
+                         "ProxiFyre doğrulanamadı. En güncel Sideroute kurulumunu indirip tekrar dene.").into());
+        }
+        let status = Command::new(&setup).args(["/quiet", "/norestart"]).status().map_err(|e| format!("ProxiFyre: {e}"))?;
+        if !(status.success() || status.code() == Some(3010)) || !redirect::installed() {
+            return Err(format!("{} ({:?})", t("Restart Windows, then install ProxiFyre and retry.",
+                "Windows'u yeniden başlat, ProxiFyre kurup tekrar dene."), status.code()));
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(setup);
+    result
 }
 
 fn xml_escape(s: &str) -> String {
@@ -158,7 +183,7 @@ fn register_task(autostart: bool) -> Result<(), String> {
 "#,
         xml_escape(&exe)
     );
-    let path = std::env::temp_dir().join("Sideroute-task.xml");
+    let path = state::dir().join("Sideroute-task.xml");
     // schtasks wants UTF-16 with a byte order mark
     let mut bytes = vec![0xff, 0xfe];
     for u in xml.encode_utf16() {
@@ -301,18 +326,20 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
         .into());
     }
     step(1, t("Preparing...", "Hazırlanıyor..."));
-    stop_running();
-    migrate_legacy();
+
     let data = state::dir();
     std::fs::create_dir_all(&data).map_err(|e| format!("{}: {e}", data.display()))?;
     // only SYSTEM and Administrators may read the keys (SIDs, so it works in any language);
     // done before pairing creates the private key, so the key inherits it
-    run_hidden(&system32("icacls.exe"), &[&data.to_string_lossy(), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/T"])?;
+    run_hidden(&system32("icacls.exe"), &[&data.to_string_lossy(), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])?;
 
+    migrate_legacy();
     // pairing next: a wrong code should not leave a half-done installation behind
     step(2, t("Connecting...", "Bağlanılıyor..."));
     let paired_msg = match (&opts.pairing, state::load_config().is_ok()) {
-        (Pairing::Keep, true) => None,
+        (Pairing::Keep, true) => { state::private_key()?; None }
+        (Pairing::Keep, false) if data.join("client.json").exists() => return Err(state::load_config().unwrap_err()),
+        (Pairing::Warp, true) if state::load_warp().is_some() => { state::private_key()?; None }
         (Pairing::Keep, false) | (Pairing::Warp, _) => Some(app::pair("warp")?),
         (Pairing::Code(c), _) => Some(app::pair(c)?),
     };
@@ -320,9 +347,12 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
     step(3, t("Copying files...", "Dosyalar kopyalanıyor..."));
     let dir = install_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    stop_running()?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     if !running_installed() {
-        std::fs::copy(&me, installed_exe()).map_err(|e| format!("{}: {e}", installed_exe().display()))?;
+        let staged = dir.join("Sideroute.new");
+        std::fs::copy(&me, &staged).and_then(|_| std::fs::rename(staged, installed_exe()))
+            .map_err(|e| format!("{}: {e}", installed_exe().display()))?;
     }
     for (name, data) in [
         ("wireguard.dll", payload::WIREGUARD_DLL),
@@ -335,22 +365,12 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
     step(4, t("Installing ProxiFyre and the packet filter driver (can take a minute)...",
               "ProxiFyre ve paket filtresi sürücüsü kuruluyor (bir dakika sürebilir)..."));
     if !redirect::installed() {
-        let setup = std::env::temp_dir().join("ProxiFyre-setup.exe");
-        std::fs::write(&setup, payload::PROXIFYRE_SETUP).map_err(|e| format!("{}: {e}", setup.display()))?;
-        let status = Command::new(&setup).args(["/quiet", "/norestart"]).status().map_err(|e| format!("ProxiFyre setup: {e}"))?;
-        let _ = std::fs::remove_file(&setup);
-        // 3010: success, restart required (the driver works without one)
-        if !(status.success() || status.code() == Some(3010)) {
-            return Err(format!("ProxiFyre setup failed (exit code {:?})", status.code()));
-        }
-        if !redirect::installed() {
-            return Err("ProxiFyre setup finished but its service is missing".into());
-        }
+        install_filter()?;
     }
 
     step(5, t("Setting up the start at logon...", "Açılışta başlatma ayarlanıyor..."));
     register_task(opts.autostart)?;
-    let _ = create_shortcut();
+    create_shortcut()?;
     register_uninstall()?;
 
     step(6, t("Done", "Tamamlandı"));
@@ -359,8 +379,8 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
 
 /// Removes Sideroute. `purge` also deletes keys and pairing (and the WARP registration).
 pub fn uninstall(purge: bool) -> Result<(), String> {
-    stop_running();
-    app::off()?;
+    stop_running()?;
+    if state::dir().exists() { app::off()?; }
     let _ = run_hidden(&system32("schtasks.exe"), &["/Delete", "/TN", TASK, "/F"]);
     let _ = std::fs::remove_file(start_menu_shortcut());
     let key = wide(UNINSTALL_KEY);
@@ -376,14 +396,19 @@ pub fn uninstall(purge: bool) -> Result<(), String> {
         if let Some(w) = state::load_warp() {
             let _ = sideroute_net::warp_delete(&w);
         }
-        let _ = std::fs::remove_dir_all(state::dir());
+        if state::dir().exists() { std::fs::remove_dir_all(state::dir()).map_err(|e| e.to_string())?; }
     }
     // this program may be running from the folder: remove it once we have exited
     let dir = install_dir();
+    if !dir.exists() { return Ok(()); }
     if !running_installed() {
         return std::fs::remove_dir_all(dir).map_err(|e| e.to_string());
     }
-    let cmd = format!("ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir.display());
-    let _ = Command::new(system32("cmd.exe")).args(["/c", &cmd]).creation_flags(CREATE_NO_WINDOW).spawn();
+    // Wait for our mapped image to be released before removing it.
+    let script = format!("Wait-Process -Id {} -ErrorAction SilentlyContinue; Remove-Item -LiteralPath '{}' -Recurse -Force",
+        std::process::id(), dir.to_string_lossy().replace('\'', "''"));
+    Command::new(system32(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
     Ok(())
 }

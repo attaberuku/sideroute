@@ -47,7 +47,6 @@ const ID_INSTALL: usize = 6;
 const ID_CANCEL: usize = 7;
 const ID_FINISH: usize = 8;
 const ID_BACK: usize = 9;
-const ID_LAUNCH: usize = 10;
 
 const BM_GETCHECK: u32 = 0x00F0;
 const BM_SETCHECK: u32 = 0x00F1;
@@ -99,7 +98,6 @@ struct Ui {
     result: Vec<HWND>,
     result_title: HWND,
     result_text: HWND,
-    launch: HWND,
     finish: HWND,
     back: HWND,
     busy: bool,
@@ -113,7 +111,7 @@ impl Default for Ui {
             dpi: 96, hwnd: n, font: n, bold: n, big: n, title: n, note_brush: n,
             options: Vec::new(), keep: n, warp: n, server: n, code: n, autostart: n, note: n, install: n, cancel: n,
             progress: Vec::new(), bar: n, status: n,
-            result: Vec::new(), result_title: n, result_text: n, launch: n, finish: n, back: n,
+            result: Vec::new(), result_title: n, result_text: n, finish: n, back: n,
             busy: false, ok: false,
         }
     }
@@ -179,7 +177,7 @@ fn build(ui: &mut Ui) {
     let x = MARGIN;
     let cw = W - 2 * MARGIN;
 
-    let head = control(ui, "STATIC", t("Where should the traffic of chosen programs exit?", "Seçilen programların trafiği nereden çıksın?"), body, 0, 0, x, y, cw, 22, ui.bold);
+    let head = control(ui, "STATIC", t("Choose your connection", "Bağlantını seç"), body, 0, 0, x, y, cw, 22, ui.bold);
     ui.options.push(head);
     y += 32;
     if paired {
@@ -190,10 +188,10 @@ fn build(ui: &mut Ui) {
         y += 28;
     }
     let first = if paired { 0 } else { WS_GROUP | WS_TABSTOP };
-    ui.warp = control(ui, "BUTTON", t("Cloudflare WARP: free, no server needed", "Cloudflare WARP: ücretsiz, sunucu gerekmez"),
+    ui.warp = control(ui, "BUTTON", t("Cloudflare WARP (recommended, free)", "Cloudflare WARP (önerilen, ücretsiz)"),
                       body | BS_AUTORADIOBUTTON | first, 0, ID_WARP, x, y, cw, 24, ui.font);
     y += 28;
-    ui.server = control(ui, "BUTTON", t("My own server, with this pairing code:", "Kendi sunucum, şu eşleştirme koduyla:"),
+    ui.server = control(ui, "BUTTON", t("Use a server code instead", "Kendi sunucumun kodunu kullan"),
                         body | BS_AUTORADIOBUTTON, 0, ID_SERVER, x, y, cw, 24, ui.font);
     y += 30;
     ui.code = control(ui, "EDIT", "", body | WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, ID_CODE, x + 20, y, cw - 20, 26, ui.font);
@@ -207,8 +205,8 @@ fn build(ui: &mut Ui) {
         t("Sideroute is already installed; this updates it. Your programs list is kept.",
           "Sideroute zaten kurulu; bu kurulum onu günceller. Program listen korunur.")
     } else {
-        t("Installs Sideroute, WireGuard (wireguard.dll), ProxiFyre and the Windows Packet Filter driver.",
-          "Kurulacaklar: Sideroute, WireGuard (wireguard.dll), ProxiFyre ve Windows Packet Filter sürücüsü.")
+        t("Downloads ProxiFyre and installs its network driver. WARP terms apply if selected.",
+          "ProxiFyre indirilir ve ağ sürücüsü kurulur. WARP seçilirse kullanım koşulları geçerlidir.")
     };
     ui.note = control(ui, "STATIC", note, body, 0, 0, x, y, cw, 40, ui.font);
     ui.options.extend([ui.warp, ui.server, ui.code, ui.autostart, ui.note]);
@@ -237,12 +235,9 @@ fn build(ui: &mut Ui) {
     ui.result_title = control(ui, "STATIC", "", 0, 0, 0, x, y, cw, 30, ui.big);
     y += 46;
     ui.result_text = control(ui, "STATIC", "", 0, 0, 0, x, y, cw, 150, ui.font);
-    y += 160;
-    ui.launch = control(ui, "BUTTON", t("Start Sideroute now", "Sideroute'ı şimdi başlat"), BS_AUTOCHECKBOX | WS_TABSTOP, 0, ID_LAUNCH, x, y, cw, 24, ui.font);
-    set_checked(ui.launch, true);
     ui.back = control(ui, "BUTTON", t("Back", "Geri"), BS_PUSHBUTTON | WS_TABSTOP, 0, ID_BACK, W - MARGIN - 230, by, 110, 32, ui.font);
     ui.finish = control(ui, "BUTTON", t("Finish", "Bitir"), BS_DEFPUSHBUTTON | WS_TABSTOP, 0, ID_FINISH, W - MARGIN - 110, by, 110, 32, ui.font);
-    ui.result = vec![ui.result_title, ui.result_text, ui.launch, ui.back, ui.finish];
+    ui.result = vec![ui.result_title, ui.result_text, ui.back, ui.finish];
 }
 
 fn paint_header(hwnd: HWND, dc: HDC, ui: &Ui) {
@@ -275,7 +270,6 @@ fn page(ui: &Ui, which: u8) {
     show(&ui.progress, which == 1);
     show(&ui.result, which == 2);
     if which == 2 {
-        show(&[ui.launch], ui.ok);
         show(&[ui.back], !ui.ok);
     }
 }
@@ -304,7 +298,8 @@ fn start_install(ui: &Ui) {
         let post = |msg: u32, w: usize, text: String| unsafe {
             PostMessageW(hwnd as HWND, msg, w, Box::into_raw(Box::new(text)) as LPARAM);
         };
-        let res = setup::install(&opts, &|n, text| post(WM_STEP, n as usize, text.to_string()));
+        let res = setup::install(&opts, &|n, text| post(WM_STEP, n as usize, text.to_string()))
+            .and_then(|msg| setup::start_tray().map(|_| msg));
         match res {
             Ok(m) => post(WM_DONE, 1, m),
             Err(e) => post(WM_DONE, 0, e),
@@ -366,9 +361,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 },
                 (ID_BACK, BN_CLICKED) => page(&u, 0),
                 (ID_FINISH, BN_CLICKED) => {
-                    if u.ok && checked(u.launch) {
-                        let _ = setup::start_tray();
-                    }
                     unsafe { DestroyWindow(hwnd) };
                 }
                 _ => {}
@@ -396,7 +388,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 set_text(u.finish, t("Finish", "Bitir"));
             } else {
                 set_text(u.result_title, t("Setup did not finish", "Kurulum tamamlanamadı"));
-                set_text(u.result_text, &text);
+                set_text(u.result_text, &format!("{}\n\n{text}", t(
+                    "Check your connection and server code, then choose Back to retry.",
+                    "Bağlantını ve sunucu kodunu kontrol et, sonra Geri ile tekrar dene.")));
                 set_text(u.finish, t("Close", "Kapat"));
             }
             page(&u, 2);

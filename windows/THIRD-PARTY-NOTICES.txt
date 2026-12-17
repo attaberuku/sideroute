@@ -8,7 +8,7 @@ wireguard.dll (wireguard-nt 1.1)
 ProxiFyre 2.6.4
   https://github.com/wiresock/proxifyre
   License: GNU Affero General Public License v3.0. ProxiFyre is a separate program; its
-  installer is bundled unmodified. Corresponding source code:
+  installer is downloaded from upstream and verified by SHA-256. Corresponding source code:
   https://github.com/wiresock/proxifyre/tree/v2.6.4
 
 Windows Packet Filter (installed by the ProxiFyre setup)

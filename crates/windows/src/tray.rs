@@ -44,6 +44,7 @@ const ID_WARP: usize = 11;
 const ID_OFF: usize = 12;
 const ID_QUIT: usize = 13;
 const ID_REPORT: usize = 14;
+const ID_UPDATE: usize = 15;
 const ID_REMOVE: usize = 100; // + index into the tunneled list
 const ID_ADD: usize = 500; // + index into the window list
 
@@ -421,6 +422,7 @@ fn show_menu(hwnd: HWND) {
         AppendMenuW(menu, MF_STRING, ID_WARP, wide(t("Use Cloudflare WARP (no server needed)", "Cloudflare WARP kullan (sunucu gerekmez)")).as_ptr());
         AppendMenuW(menu, MF_STRING, ID_OFF, wide(t("Route all programs directly", "Tüm programları doğrudan bağla")).as_ptr());
         AppendMenuW(menu, MF_STRING, ID_REPORT, wide(t("Troubleshooting report", "Sorun giderme raporu")).as_ptr());
+        AppendMenuW(menu, MF_STRING, ID_UPDATE, wide(t("Check for updates", "Güncellemeleri denetle")).as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(menu, MF_STRING, ID_QUIT, wide(t("Quit (programs connect directly)", "Çık (programlar doğrudan bağlanır)")).as_ptr());
         *s.menu_windows.lock().unwrap_or_else(|p| p.into_inner()) = windows;
@@ -454,6 +456,7 @@ fn command(hwnd: HWND, id: usize) {
             refresh();
         }),
         ID_REPORT => spawn(open_report),
+        ID_UPDATE => spawn(crate::update::check),
         ID_QUIT => {
             QUITTING.store(true, Ordering::Release);
             if let Err(e) = app::off_keep_list() {
