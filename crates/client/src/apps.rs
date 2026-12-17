@@ -162,6 +162,9 @@ fn native(path: &str, home: &Path) -> String {
             let Some(first) = rel.iter().next() else {
                 continue;
             };
+            if first.to_str().is_some_and(shared) {
+                continue;
+            }
             let dir = Path::new(prefix).join(first);
             // Require evidence of a private distribution. /opt/vendor,
             // /usr/lib/<multiarch> and shared runtimes are not apps.
@@ -314,6 +317,9 @@ fn desktop(unit: &str) -> Option<&str> {
     let name = unit
         .strip_suffix(".scope")
         .or_else(|| unit.strip_suffix(".service"))?;
+    if let Some(rest) = name.strip_prefix(r"app-dbus\x2d") {
+        return rest.split_once(r"\x2d")?.1.split('@').next();
+    }
     if let Some(rest) = name.strip_prefix("dbus-") {
         return rest.split_once('-')?.1.split('@').next();
     }
@@ -378,41 +384,55 @@ pub fn running() -> Vec<App> {
     let choices = load().unwrap_or_default();
     let mut scopes = BTreeMap::new();
     collect(app_root().trim_end_matches('/'), uid(), &mut scopes);
+    collect(
+        &format!("{}/background.slice", user_root(uid())),
+        uid(),
+        &mut scopes,
+    );
     let mut apps = Vec::new();
     for (scope, mut pids) in scopes {
         pids.sort_unstable();
         let Some(&first) = pids.first() else { continue };
         let unit = scope.rsplit('/').next().unwrap();
-        // Never infer an app from a child of an interactive shell.
-        if terminal(&comm(first))
-            || matches!(
-                comm(first).as_str(),
-                "bash" | "fish" | "zsh" | "dash" | "sh"
-            )
-        {
-            continue;
-        }
         let desktop = desktop(unit).map(str::to_owned);
         let remembered = choices
             .iter()
             .find(|(id, _)| unit.contains(&format!("-{}x", tag(id))));
         let Some((pid, (mut id, mut name))) = remembered
             .map(|(id, n)| (first, (id.clone(), n.clone())))
-            .or_else(|| pids.iter().find_map(|&p| Some((p, identity(p)?))))
+            .or_else(|| {
+                // Never identify a shared shell or interpreter by a random
+                // child. A packaged app can have bubblewrap wrappers.
+                let pid = pids
+                    .iter()
+                    .copied()
+                    .find(|&p| !matches!(comm(p).as_str(), "bwrap" | "flatpak"))?;
+                if terminal(&comm(pid)) || desktop.as_deref() == Some("sideroute") {
+                    return None;
+                }
+                let identity = identity(pid).or_else(|| {
+                    let d = desktop.as_ref().filter(|d| known_desktop(d))?;
+                    Some((format!("desktop:{d}"), d.clone()))
+                })?;
+                Some((pid, identity))
+            })
         else {
             continue;
         };
         if let Some(d) = &desktop {
-            if id.starts_with('/') && !choices.contains_key(&id) && known_desktop(d) {
+            if id.starts_with('/')
+                && !choices.contains_key(&id)
+                && !unit.contains(&format!("-{}x", tag(&id)))
+                && known_desktop(d)
+            {
                 id = format!("desktop:{d}");
             }
         }
         // Generic services are only candidates for a known installation.
         // This excludes unrelated desktop infrastructure and session daemons.
-        if unit.ends_with(".service")
-            && !unit.starts_with("app-")
-            && id.starts_with('/')
-            && !choices.contains_key(&id)
+        if !choices.contains_key(&id)
+            && (!scope.starts_with(&app_root())
+                || (unit.ends_with(".service") && !unit.starts_with("app-") && id.starts_with('/')))
         {
             continue;
         }
@@ -479,7 +499,9 @@ pub fn watch() {
                     .deserialize::<(String, zbus::zvariant::OwnedObjectPath)>()
                 {
                     if (unit.ends_with(".scope") || unit.ends_with(".service"))
-                        && !unit.contains("-sr")
+                        && !unit
+                            .rsplit_once("-sr")
+                            .is_some_and(|(_, s)| s.as_bytes().get(16) == Some(&b'x'))
                     {
                         let _ = tx.try_send(());
                     }
@@ -516,6 +538,17 @@ mod tests {
     use super::*;
     fn id(s: &str) -> String {
         normalize(s, Path::new("/home/test"))
+    }
+    #[test]
+    fn desktop_units() {
+        for unit in [
+            "app-org.example.Probe-123.scope",
+            "app-org.example.Probe@123.service",
+            r"app-dbus\x2d:1.1\x2dorg.example.Probe@1.service",
+            "dbus-:1.1-org.example.Probe@1.service",
+        ] {
+            assert_eq!(desktop(unit), Some("org.example.Probe"));
+        }
     }
     #[test]
     fn updates_and_helpers() {

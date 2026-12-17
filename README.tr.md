@@ -196,6 +196,9 @@ veriler geri alınamaz. İlk bağlantıdan itibaren tüneli kullanmak için uygu
 
 Flatpak, Snap ve AppImage uygulamalarında ayrı ağ ad alanları, erişim
 kısıtlamaları ve harici ağ servisleri geçişi engelleyebilir. Çıkış adresini uygulamada doğrula.
+Bazı QUIC istemcileri UDP paketlerini toplu gönderir. İlk ağ arayüzünde gönderim sağlama toplamı
+desteği olmayan bir sanal makinede curl’ün toplu HTTP/3 gönderimleri başarısız oldu. Tek tek
+gönderilen QUIC paketleri çalıştı.
 Tünel açıkken başka VPN kullanmaktan veya nftables kurallarını silmekten kaçın.
 
 ### Sunucun

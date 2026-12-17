@@ -194,6 +194,8 @@ completely and use `sideroute run COMMAND`. Children inherit the route.
 
 Separate network namespaces, sandbox permissions and
 external network services can prevent complete switching for Flatpak, Snap or AppImage programs.
+Some QUIC clients batch UDP packets. In a VM without transmit checksum offload on the
+original interface, curl’s HTTP/3 batches failed while individual QUIC datagrams worked.
 Check the exit address in the app. Avoid combining VPNs or flushing nftables while routing.
 
 ### Your server

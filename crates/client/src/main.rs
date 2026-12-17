@@ -155,7 +155,11 @@ impl Service {
 
     async fn move_to(&self, pids: &[u32], slice: &str, name: &str, id: &str) -> zbus::Result<String> {
         let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let clean: String = name.chars().take(160).map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_') { c } else { '_' }).collect();
+        // Preserve systemd's escaped desktop IDs so the portal can still
+        // resolve the calling app after either direction of a move.
+        let clean: String = name.chars().take(160).map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '\\') { c } else { '_' }
+        }).collect();
         let tunnel = slice == SLICE;
         let unit = format!("app-{clean}-{}x{nonce}.scope", apps::tag(id));
         let description = format!("{name} ({})", if tunnel { "Sideroute" } else { "direct" });
@@ -178,18 +182,17 @@ impl Service {
         Err(zbus::Error::Failure("systemd could not move all processes; check the application sandbox".into()))
     }
 
-    fn kill_sockets(pids: &[u32]) {
+    fn kill_sockets(pids: &[u32]) -> Result<(), String> {
         let ids: Vec<String> = pids.iter().map(u32::to_string).collect();
         let mut args = vec!["kill-sockets"];
         args.extend(ids.iter().map(String::as_str));
-        if let Err(e) = helper(&args) {
-            eprintln!("kill-sockets: {e}");
-        }
+        helper(&args).map(|_| ())
     }
 
     async fn apply(&mut self, app: &apps::App, enable: bool) -> Result<(), String> {
         let source = &app.scope;
-        let mut pids: Vec<_> = app.pids.iter().copied().filter(|p| cgroup_of(*p).as_ref()==Ok(source)).collect();
+        let mut pids: Vec<_> = app.pids.iter().copied()
+            .filter(|p| cgroup_of(*p).as_ref() == Ok(source)).collect();
         if pids.is_empty() {return Ok(())}
         let dedicated = source.ends_with(".scope") && procs(source).iter().all(|p| pids.contains(p));
         let name = app.desktop.as_deref().or_else(||app.id.strip_prefix("desktop:")).unwrap_or(&app.name);
@@ -206,13 +209,12 @@ impl Service {
                 let attached = self.systemd("AttachProcessesToUnit", &(unit.as_str(), "", &late)).await;
                 pids.extend(late);
                 if let Err(e) = attached {
-                    Self::kill_sockets(&pids);
+                    let _ = Self::kill_sockets(&pids);
                     return Err(e.to_string());
                 }
             }
         }
-        Self::kill_sockets(&pids);
-        Ok(())
+        Self::kill_sockets(&pids)
     }
 
     async fn change(&mut self, id: &str, enable: bool) -> Result<(), String> {
@@ -228,9 +230,9 @@ impl Service {
             choices.remove(id);
         }
         apps::save(&choices)?;
-        let mut result=Ok(());
+        let mut result = Ok(());
         for app in instances {
-            if app.routed != enable { result=result.and(self.apply(&app,enable).await); }
+            if app.routed != enable { result = result.and(self.apply(&app, enable).await); }
         }
         result
     }
@@ -340,14 +342,16 @@ impl Service {
         for p in pids {
             if let Ok(cg) = cgroup_of(p) { groups.entry(cg).or_default().push(p); }
         }
-        let apps=apps::running();
-        for (group,pids) in groups {
-            let app=apps.iter().find(|a|a.scope==group);
-            let name=comm(pids[0]);
-            if let Err(e) = self.move_to(&pids, "app.slice", app.and_then(|a|a.desktop.as_deref()).unwrap_or(&name),app.map(|a|a.id.as_str()).unwrap_or(&name)).await {
+        let apps = apps::running();
+        for (group, pids) in groups {
+            let app = apps.iter().find(|a| a.scope == group);
+            let name = comm(pids[0]);
+            let desktop = app.and_then(|a| a.desktop.as_deref()).unwrap_or(&name);
+            let id = app.map(|a| a.id.as_str()).unwrap_or(&name);
+            if let Err(e) = self.move_to(&pids, "app.slice", desktop, id).await {
                 return format!("error: {e}");
             }
-            Self::kill_sockets(&pids);
+            if let Err(e) = Self::kill_sockets(&pids) { eprintln!("kill-sockets: {e}"); }
         }
         let _ = self.systemd("StopUnit", &(HOLDER, "replace")).await;
         match helper(&["down"]) {

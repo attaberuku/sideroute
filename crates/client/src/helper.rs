@@ -373,12 +373,13 @@ fn status() -> Result<(), String> {
     Ok(())
 }
 
-/// Closes the established, non-local TCP sockets of these processes so the apps reconnect
-/// (and their new connections follow the new routing). Listening and LAN sockets are left alone.
+/// Override the creation cgroup on existing sockets and reconnect public TCP.
+/// Inspection is read-only and uses the same owner and inode checks.
 fn kill_sockets(pids: &[String]) -> Result<(), String> {
     let caller = sudo_uid();
     let inspect = pids.first().is_some_and(|s| s == "--inspect");
     let mut owners = std::collections::BTreeMap::new();
+    let mut unresolved = HashSet::new();
     let mut inodes = HashSet::new();
     for p in pids {
         let Ok(pid) = p.parse::<u32>() else { continue };
@@ -396,11 +397,14 @@ fn kill_sockets(pids: &[String]) -> Result<(), String> {
                 if let Some(n) = t.strip_prefix("socket:[").and_then(|s| s.strip_suffix(']')) {
                     if inspect {
                         owners.entry(n.to_string()).or_insert_with(HashSet::new).insert(pid);
-                    } else if let (Ok(proc), Some(num)) = (&process, fd.file_name().to_str().and_then(|v| v.parse().ok())) {
-                        if let Err(err) = sockets::retag(proc, num, meta.uid(), tunnel) {
-                            if err.raw_os_error() != Some(libc::EBADF) {
-                                eprintln!("cannot switch existing socket: {err}");
-                            }
+                    } else {
+                        let number = fd.file_name().to_str().and_then(|v| v.parse().ok());
+                        if !matches!((&process, number), (Ok(proc), Some(num))
+                            if sockets::retag(proc, num, meta.uid(), tunnel).is_ok())
+                        {
+                            // Ignore unrelated Unix sockets and races with close().
+                            // Report descriptors still visible in the UDP table.
+                            unresolved.insert(n.to_string());
                         }
                     }
                     inodes.insert(n.to_string());
@@ -418,17 +422,24 @@ fn kill_sockets(pids: &[String]) -> Result<(), String> {
         Some((a.trim_matches(['[', ']']).split('%').next()?.to_string(), p.to_string()))
     };
     let mut closed = 0;
+    let mut stale_udp = false;
     for line in out.lines() {
         let Some(ino) = line.split_whitespace().find_map(|t| t.strip_prefix("ino:")) else { continue };
         if !inodes.contains(ino) {
             continue;
         }
         let f: Vec<&str> = line.split_whitespace().collect();
-        if f.len() < 6 {continue}
+        if f.len() < 6 { continue; }
+        if f[0] == "udp" && unresolved.contains(ino) {
+            stale_udp = true;
+        }
         if inspect {
-            let marked = if f.contains(&"fwmark:0x6176") {true}
-                else if f.contains(&"fwmark:0x6177") {false}
-                else {f.iter().any(|v|v.starts_with("cgroup:") && v.contains("/app-sideroute.slice/"))};
+            let mark = f.iter().find_map(|s| u32::from_str_radix(s.strip_prefix("fwmark:0x")?, 16).ok());
+            let marked = match mark {
+                Some(VIA) => true,
+                Some(DIRECT) => false,
+                _ => f.iter().any(|v| v.starts_with("cgroup:") && v.contains("/app-sideroute.slice/")),
+            };
             for pid in &owners[ino] {
                 println!("{pid} {} {} {} {marked}", f[0], f[4], f[5]);
             }
@@ -452,7 +463,10 @@ fn kill_sockets(pids: &[String]) -> Result<(), String> {
             closed += 1;
         }
     }
-    println!("closed {closed} connection(s)");
+    if stale_udp {
+        return Err("could not switch some existing UDP sockets. Fully quit the application and reopen it".into());
+    }
+    if !inspect { println!("closed {closed} connection(s)"); }
     Ok(())
 }
 
