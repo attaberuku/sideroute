@@ -84,7 +84,7 @@ pub fn lock() -> Result<fs::File, String> {
 pub struct Routes {
     pub apps: Vec<String>,
     /// Last observed local image for the icon and description after reboot.
-    /// Never used for main-program routing or execution.
+    /// Also validates the saved scope against the path that produced it.
     #[serde(default)]
     pub images: std::collections::BTreeMap<String, String>,
     pub related: std::collections::BTreeMap<String, Vec<String>>,

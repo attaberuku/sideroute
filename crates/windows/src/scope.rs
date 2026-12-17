@@ -62,8 +62,9 @@ pub fn rule(path: &str) -> String {
     if parts.len() <= start {
         return path.to_owned();
     }
-    if version(dirs[parts.len() - 1]) {
-        parts.pop();
+    // A window may itself be hosted by a helper deep inside a version tree.
+    if let Some(offset) = dirs[start..].iter().position(|d| version(d)) {
+        parts.truncate(start + offset);
     }
     if parts.len() <= start
         || dirs[start..parts.len()].iter().any(|d| {
@@ -108,6 +109,7 @@ fn install_boundaries() {
     let discord = r"C:\Users\test\AppData\Local\Discord\";
     let r = rule(&format!(r"{discord}app-1.0\Discord.exe"));
     assert_eq!(r, discord);
+    assert_eq!(rule(&format!(r"{discord}app-1.0\modules\voice\gpu.exe")), discord);
     assert!(covers(&r, &format!(r"{discord}app-1.1\Renamed.exe")));
     assert!(covers(&r, &format!("{discord}Update.exe")));
     assert!(!covers(&r, r"C:\Users\test\AppData\Local\DiscordBeta\Update.exe"));

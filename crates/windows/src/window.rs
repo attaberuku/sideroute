@@ -100,7 +100,10 @@ fn refresh(hwnd: HWND) {
     for (i, rows) in lists.into_iter().enumerate() {
         let h = child(hwnd, SAVED + i);
         let empty = rows.is_empty();
-        if UI.with_borrow(|ui| ui.lists[i] == rows) && unsafe { IsWindowVisible(h) != 0 } == !empty {
+        if UI.with_borrow(|ui| ui.lists[i] == rows)
+            && unsafe { IsWindowVisible(h) != 0 } == !empty
+            && unsafe { IsWindowVisible(child(hwnd, EMPTY + i)) != 0 } == empty
+        {
             continue;
         }
         unsafe {

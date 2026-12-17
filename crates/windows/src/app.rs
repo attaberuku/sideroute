@@ -15,8 +15,10 @@ pub fn pair(code: &str) -> Result<String, String> {
     let (resp, account, msg): (PairResponse, _, String) = if code.is_empty() || code.eq_ignore_ascii_case("warp") {
         let (r, account) = sideroute_net::warp_register(&public)?;
 
-        let m = t("Cloudflare WARP is set up. Terms: https://www.cloudflare.com/application/terms/",
-                  "Cloudflare WARP kuruldu. Koşullar: https://www.cloudflare.com/application/terms/");
+        let m = t(
+            "Cloudflare WARP is set up. Terms: https://www.cloudflare.com/application/terms/",
+            "Cloudflare WARP kuruldu. Koşullar: https://www.cloudflare.com/application/terms/",
+        );
         (r, Some(account), m.into())
     } else {
         let code: PairingCode = code.parse()?;
@@ -54,11 +56,16 @@ fn apply(old: &state::Routes, routes: &state::Routes, changed: &[String]) -> Res
 /// the tray started at logon, or while the redirector was being recovered.
 /// Snapshot once and close only those programs' established Internet sockets.
 fn reconnect(names: &[String]) -> usize {
-    let pids = procs::all_processes().into_iter().filter_map(|(pid, _, exe)| {
-        if names.contains(&exe) { return Some(pid); }
-        let path = procs::image_path(pid)?;
-        names.iter().any(|r| crate::scope::covers(r,&path)).then_some(pid)
-    }).collect();
+    let pids = procs::all_processes()
+        .into_iter()
+        .filter_map(|(pid, _, exe)| {
+            if names.contains(&exe) {
+                return Some(pid);
+            }
+            let path = procs::image_path(pid)?;
+            names.iter().any(|r| crate::scope::covers(r, &path)).then_some(pid)
+        })
+        .collect();
     procs::close_connections(&pids)
 }
 
@@ -70,41 +77,65 @@ fn restore_filter(names: &[String]) -> Result<(), String> {
 
 /// Adds the program to the tunnel, or removes it. Returns whether it is tunneled now.
 pub fn toggle(exe: &str) -> Result<bool, String> {
-    use crate::scope::{covers,file,local,rule};
+    use crate::scope::{covers, file, local, rule};
     let _lock = state::lock()?;
     let old = state::Routes::load()?;
     let mut routes = old.clone();
     let mut input = exe.trim().to_owned();
     if !input.contains('\\') {
         input.make_ascii_lowercase();
-        if !input.ends_with(".exe") { input.push_str(".exe"); }
+        if !input.ends_with(".exe") {
+            input.push_str(".exe");
+        }
     }
-    let mut keys=old.apps.iter().filter(|key| key.eq_ignore_ascii_case(&input)
-        || covers(key,&input)
-        || (!input.contains('\\') && old.images.get(*key).is_some_and(|p| file(p).eq_ignore_ascii_case(&input))));
-    let found=keys.next();
-    if keys.next().is_some() { return Err(t("Choose a specific program window.", "Bir program penceresi seç.").into()); }
-    let mut changed=Vec::new();
-    let now=if let Some(key)=found {
-        routes.apps.retain(|a| a!=key);
+    let mut keys = old.apps.iter().filter(|key| {
+        key.eq_ignore_ascii_case(&input)
+            || covers(key, &input)
+            || (!input.contains('\\')
+                && old
+                    .images
+                    .get(*key)
+                    .is_some_and(|p| file(p).eq_ignore_ascii_case(&input)))
+    });
+    let found = keys.next();
+    if keys.next().is_some() {
+        return Err(t("Choose a specific program window.", "Bir program penceresi seç.").into());
+    }
+    let mut changed = Vec::new();
+    let now = if let Some(key) = found {
+        routes.apps.retain(|a| a != key);
         routes.images.remove(key);
         changed.push(key.clone());
         changed.extend(routes.related.remove(key).unwrap_or_default());
         false
     } else {
-        let image=if local(&input) && procs::allowed(file(&input)) && std::path::Path::new(&input).is_file() {
+        let image = if local(&input) && procs::allowed(file(&input)) && std::path::Path::new(&input).is_file() {
             Some(input.clone())
-        } else if procs::allowed(&input) && input!="update.exe" && input!="msedgewebview2.exe" {
+        } else if procs::allowed(&input) && input != "update.exe" && input != "msedgewebview2.exe" {
             procs::unique_image(&input)
         } else {
-            return Err(t("Choose an application window or an executable.", "Bir uygulama penceresi veya program dosyası seç.").into());
+            return Err(t(
+                "Choose an application window or an executable.",
+                "Bir uygulama penceresi veya program dosyası seç.",
+            )
+            .into());
         };
-        let key=image.as_deref().map(rule).unwrap_or(input);
-        if let Some(path)=image { routes.images.insert(key.clone(),path); }
-        let mut kids=procs::helpers(&key);
+        let key = image.as_deref().map(rule).unwrap_or(input);
+        if routes.apps.iter().any(|r| covers(&key, r)) {
+            return Err(t(
+                "Turn off the overlapping program first.",
+                "Önce aynı klasördeki programı kapat.",
+            ).into());
+        }
+        if let Some(path) = image {
+            routes.images.insert(key.clone(), path);
+        }
+        let mut kids = procs::helpers(&key);
         kids.sort();
         kids.dedup();
-        if !kids.is_empty() { routes.related.insert(key.clone(),kids); }
+        if !kids.is_empty() {
+            routes.related.insert(key.clone(), kids);
+        }
         routes.apps.push(key);
         true
     };
@@ -125,8 +156,10 @@ pub fn off() -> Result<(), String> {
 /// Restore filtering before the first handshake.
 pub fn restore() -> Result<(), String> {
     let _lock = state::lock()?;
-    let mut routes=state::Routes::load()?;
-    if migrate(&mut routes) { routes.save()?; }
+    let mut routes = state::Routes::load()?;
+    if migrate(&mut routes) {
+        routes.save()?;
+    }
     let names = routes.names();
     if names.is_empty() {
         return redirect::stop();
@@ -143,20 +176,28 @@ pub fn off_keep_list() -> Result<(), String> {
 }
 
 // v0.1.0 only stored the file name. Preserve it until a unique image is known.
-fn migrate(routes:&mut state::Routes)->bool {
-    let mut changed=false;
+fn migrate(routes: &mut state::Routes) -> bool {
+    let mut changed = false;
     for old in routes.apps.clone() {
-        if !procs::allowed(&old) { continue; }
-        let path=routes.images.get(&old).filter(|p| crate::scope::local(p) && crate::scope::file(p).eq_ignore_ascii_case(&old)).cloned()
-            .or_else(||procs::unique_image(&old));
-        let Some(path)=path else {continue};
-        let key=crate::scope::rule(&path);
-        routes.apps.retain(|a| a!=&old);
-        if !routes.apps.contains(&key) { routes.apps.push(key.clone()); }
+        if !procs::allowed(&old) {
+            continue;
+        }
+        let path = routes
+            .images
+            .get(&old)
+            .filter(|p| crate::scope::local(p) && crate::scope::file(p).eq_ignore_ascii_case(&old))
+            .cloned()
+            .or_else(|| procs::unique_image(&old));
+        let Some(path) = path else { continue };
+        let key = crate::scope::rule(&path);
+        routes.apps.retain(|a| a != &old);
+        if !routes.apps.contains(&key) {
+            routes.apps.push(key.clone());
+        }
         routes.images.remove(&old);
         routes.related.remove(&old);
-        routes.images.insert(key,path);
-        changed=true;
+        routes.images.insert(key, path);
+        changed = true;
     }
     changed
 }
@@ -166,10 +207,12 @@ fn migrate(routes:&mut state::Routes)->bool {
 pub fn reconcile() -> Result<(), String> {
     let _lock = state::lock()?;
     let old = state::Routes::load()?;
-    if old.apps.is_empty() { return Ok(()); }
+    if old.apps.is_empty() {
+        return Ok(());
+    }
     let mut routes = old.clone();
     let mut added = Vec::new();
-    let migrated=migrate(&mut routes);
+    let migrated = migrate(&mut routes);
     for app in &routes.apps {
         for name in procs::helpers(app) {
             let kids = routes.related.entry(app.clone()).or_default();
