@@ -44,8 +44,13 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(id -u)" != 0 ] || die "run as your normal desktop user (Sideroute uses sudo)"
-[ ! -e /run/ostree-booted ] && [ ! -e /etc/transactional-update.conf ] &&
-    ! awk '($2 == "/" || $2 == "/usr") && $4 ~ /(^|,)ro(,|$)/ {ro=1} END {exit !ro}' /proc/mounts || die "immutable systems are unsupported. Use a writable, systemd-based distribution."
+immutable() { die "immutable systems are unsupported. Use a writable, systemd-based distribution."; }
+[ ! -e /run/ostree-booted ] && [ ! -e /etc/transactional-update.conf ] || immutable
+while read -r device mountpoint filesystem options rest; do
+    case "$mountpoint" in
+        /|/usr|/usr/local) [[ ",$options," != *,ro,* ]] || immutable ;;
+    esac
+done </proc/mounts
 [ -d /run/systemd/system ] || die "Sideroute needs systemd running as PID 1 and a desktop user session."
 [ -f /sys/fs/cgroup/cgroup.controllers ] || die "Sideroute needs cgroup v2 for per-program routing."
 command -v sudo >/dev/null || die "sudo is required to install the network helper"

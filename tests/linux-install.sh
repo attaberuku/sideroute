@@ -40,6 +40,34 @@ gui=$!
 sleep 2
 QT_QPA_PLATFORM=offscreen /usr/bin/python3 -I /usr/local/share/sideroute/desktop.py --stop
 wait "$gui"
+# Render and exercise both menus without changing real routing or invoking polkit.
+for locale in en_US.UTF-8 tr_TR.UTF-8; do
+    LC_ALL="$locale" QT_QPA_PLATFORM=offscreen /usr/bin/python3 -I - <<'PYTHON'
+import sys
+sys.path.insert(0, "/usr/local/share/sideroute")
+import desktop as ui
+app = ui.QApplication([])
+ui.Desktop.refresh = lambda self: None
+window = ui.Desktop()
+calls = []
+window.run = lambda args, *a, **kw: calls.append(args)
+window.render(dict(health="connected", warp=True, active=[["Firefox", 1240]],
+                   available=[["Brave", 4120], ["Spotify", 6452]]))
+window.show()
+app.processEvents()
+assert not window.grab().isNull()
+window.search.setText("spot")
+assert window.available.item(0).isHidden() and not window.available.item(1).isHidden()
+window.available.itemClicked.emit(window.available.item(1))
+window.active.itemClicked.emit(window.active.item(0))
+menu = next(a.menu() for a in window.menu.actions() if a.text() == ui.ROUTE)
+menu.actions()[1].trigger()
+for text in (ui.WARP, ui.REPORT, ui.OFF, ui.QUIT):
+    next(a for a in window.menu.actions() if a.text() == text).trigger()
+assert calls == [["toggle", "6452"], ["toggle", "1240"], ["toggle", "4120"],
+                 ["/usr/local/bin/sideroute-helper", "pair"], ["report"], ["off"], ["off"]]
+PYTHON
+done
 # A local test peer lets the real daemon move a scope without Internet access.
 sudo install -d -m 700 /etc/sideroute
 sudo bash -c 'umask 077; wg genkey >/etc/sideroute/private.key'
