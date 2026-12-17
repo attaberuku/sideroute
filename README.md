@@ -288,7 +288,7 @@ Found a vulnerability? Please report it privately; see [SECURITY.md](SECURITY.md
 
 ## Status and roadmap
 
-Sideroute is young (v0.1).
+Sideroute is young (v0.2.0).
 
 **Tested:**
 

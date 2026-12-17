@@ -288,7 +288,7 @@ Bir güvenlik açığı bulduysan lütfen gizli olarak bildir; bkz. [SECURITY.md
 
 ## Durum ve yol haritası
 
-Sideroute yeni bir proje (v0.1).
+Sideroute yeni bir proje (v0.2.0).
 
 **Test edilenler:**
 
