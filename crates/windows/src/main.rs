@@ -113,7 +113,6 @@ fn main() -> std::process::ExitCode {
         "toggle" => match args.get(2) {
             Some(p) => app::toggle(p).map(|on| {
                 println!("{p}: {}", if on { "through the tunnel" } else { "direct" });
-                reload();
             }),
             None => Err("usage: Sideroute.exe toggle <program.exe>".into()),
         },
@@ -184,7 +183,7 @@ fn uninstall(quiet: bool) -> Result<(), String> {
     if !quiet && ask(t("Remove Sideroute from this computer?", "Sideroute bu bilgisayardan kaldırılsın mı?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let purge = !quiet
+    let purge = (quiet && std::env::args().any(|a| a == "--purge")) || !quiet
         && ask(
             t("Also delete the pairing and keys?\n\nChoose No to keep them, so a later installation works with the same settings.",
               "Eşleştirme ve anahtarlar da silinsin mi?\n\nHayır dersen saklanır; sonra tekrar kurarsan aynı ayarlarla çalışır."),

@@ -359,8 +359,8 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
 
 /// Removes Sideroute. `purge` also deletes keys and pairing (and the WARP registration).
 pub fn uninstall(purge: bool) -> Result<(), String> {
-    let _ = app::off();
     stop_running();
+    app::off()?;
     let _ = run_hidden(&system32("schtasks.exe"), &["/Delete", "/TN", TASK, "/F"]);
     let _ = std::fs::remove_file(start_menu_shortcut());
     let key = wide(UNINSTALL_KEY);
@@ -368,7 +368,9 @@ pub fn uninstall(purge: bool) -> Result<(), String> {
     let pf = redirect::install_dir().join("app-config.json");
     let backup = redirect::install_dir().join("app-config.json.before-Sideroute");
     if backup.exists() {
-        let _ = std::fs::rename(&backup, &pf);
+        std::fs::rename(&backup, &pf).map_err(|e| e.to_string())?;
+    } else if std::fs::read_to_string(&pf).is_ok_and(|s| s.contains("127.0.0.1:40871")) {
+        std::fs::remove_file(&pf).map_err(|e| e.to_string())?;
     }
     if purge {
         if let Some(w) = state::load_warp() {
@@ -378,6 +380,9 @@ pub fn uninstall(purge: bool) -> Result<(), String> {
     }
     // this program may be running from the folder: remove it once we have exited
     let dir = install_dir();
+    if !running_installed() {
+        return std::fs::remove_dir_all(dir).map_err(|e| e.to_string());
+    }
     let cmd = format!("ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{}\"", dir.display());
     let _ = Command::new(system32("cmd.exe")).args(["/c", &cmd]).creation_flags(CREATE_NO_WINDOW).spawn();
     Ok(())
