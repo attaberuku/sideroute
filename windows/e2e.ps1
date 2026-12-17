@@ -111,8 +111,16 @@ try {
     Invoke-App $app 'toggle SrPicked.exe'
     Assert-Trace $selected on
     Assert-LateHelper
-    Stop-Service ProxiFyreService
-    Wait-Until 'redirector recovery' { Test-FilterReady }
+    # Stop-Service waits for a stable Stopped state and can report a failure
+    # when the monitor already restarted it. Check SCM's response to the stop
+    # request and require a *new* successful apply before probing the result.
+    $log = "$data\Sideroute.log"
+    $before = @(Select-String -SimpleMatch 'ProxiFyre: redirecting' $log).Count
+    sc.exe stop ProxiFyreService
+    if ($LASTEXITCODE) { throw "SCM rejected the stop request ($LASTEXITCODE)" }
+    Wait-Until 'redirector recovery' {
+        (Test-FilterReady) -and @(Select-String -SimpleMatch 'ProxiFyre: redirecting' $log).Count -gt $before
+    }
     Assert-Trace $selected on
     Assert-Trace $direct off
     # A partial write must not silently reset the rule or turn the app direct.
