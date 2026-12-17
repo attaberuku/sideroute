@@ -115,8 +115,11 @@ class Desktop(QWidget):
         more.setMenu(self.options)
         header.addWidget(more)
         layout.addLayout(header)
+        self.setup = QPushButton(WARP)
+        self.setup.clicked.connect(self.warp)
+        self.setup.hide()
+        layout.addWidget(self.setup)
         self.active = Programs()
-        self.active.setMaximumHeight(150)
         self.active_title = QLabel(EMPTY)
         self.active_title.setObjectName("section")
         layout.addWidget(self.active_title)
@@ -152,8 +155,11 @@ class Desktop(QWidget):
         self.task = QProcess(self)
         self.task.finished.connect(self.done)
         self.task.errorOccurred.connect(self.start_error)
-        self.tray.show()
-        self.timer.start(4000)
+        if self.tray.isSystemTrayAvailable():
+            self.tray.show()
+        else:
+            QTimer.singleShot(10000, self.tray.show)
+        self.timer.start(5000)
         self.run(["resume"])
 
     def activate_tray(self, reason):
@@ -176,6 +182,8 @@ class Desktop(QWidget):
         event.ignore()
 
     def refresh(self):
+        if not self.isVisible() and not self.tray.isSystemTrayAvailable():
+            return
         if not self.busy and self.poll.state() == QProcess.ProcessState.NotRunning:
             self.poll.start(CLI, ["desktop-state"])
 
@@ -199,6 +207,7 @@ class Desktop(QWidget):
             "connected": t("Connected", "Bağlı") + " · " + provider,
             "stale": t("No answer. Check your network", "Yanıt yok. Ağınızı denetleyin") + " · " + provider,
         }[state["health"]]
+        self.setup.setVisible(state["health"] == "unpaired")
         self.status.setText(status)
         self.tray.setToolTip("Sideroute · " + status)
         if state == self.state or self.menu.isVisible():
@@ -214,6 +223,7 @@ class Desktop(QWidget):
             if active:
                 self.active_title.setText(REMOVE if apps else EMPTY)
                 view.setVisible(bool(apps))
+                view.setFixedHeight(6 + min(3, len(apps)) * 45)
                 self.menu.addAction(self.active_title.text()).setEnabled(False)
                 menu = self.menu
             else:
@@ -224,7 +234,8 @@ class Desktop(QWidget):
             rows = []
             for key, (binary, pid) in apps.items():
                 alias = key.partition(":")[2].split("/")[0]
-                entry = self.entries.get(alias.casefold()) or self.entries.get(binary.casefold()) or self.entries.get(binary.casefold().removesuffix("-bin"))
+                entry = (self.entries.get(alias.casefold()) or self.entries.get(binary.casefold())
+                         or self.entries.get(binary.casefold().removesuffix("-bin")))
                 if not entry and not active and not key.startswith("image:"):
                     continue
                 name, icon = entry or (binary, "")
@@ -234,6 +245,13 @@ class Desktop(QWidget):
                     name += " · " + (str(pid) if pid else key)
                 if not pid:
                     name += t(" · next launch", " · sonraki açılışta")
+                if not icon and pid and key.startswith("image:"):
+                    try:
+                        mount = next(p for p in Path(f"/proc/{pid}/exe").readlink().parents
+                                     if p.name.startswith(".mount_"))
+                        icon = str(mount / ".DirIcon")
+                    except (OSError, StopIteration):
+                        pass
                 picture = QIcon(icon) if icon.startswith("/") else QIcon.fromTheme(icon)
                 if picture.isNull():
                     picture = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
@@ -281,7 +299,24 @@ class Desktop(QWidget):
         dialog.resize(550, 400)
         view = QPlainTextEdit()
         view.setReadOnly(True)
-        view.setPlainText(bytes(self.task.readAllStandardOutput()).decode(errors="replace"))
+        report = bytes(self.task.readAllStandardOutput()).decode(errors="replace")
+        if t(False, True):
+            for en, tr in {
+                "Provider:": "Sağlayıcı:", "Tunnel:": "Tünel:", "server": "sunucu",
+                "Tunneled processes": "Tüneldeki süreçler", "traffic:": "trafik:",
+                "received": "alındı", "sent": "gönderildi", "policy:": "ilke:",
+                "installed": "kurulu", "missing": "eksik", "unpaired": "eşleştirilmedi",
+                "connected": "bağlı", "waiting": "bekleniyor", "down": "kapalı",
+                "unknown": "bilinmiyor", "broken": "kesildi", "stale": "yanıt yok",
+                "NSS resolve module configured": "NSS resolve modülü yapılandırılmış",
+                "system lookups may bypass tunnel": "sistem sorguları tüneli atlayabilir",
+                "Direct HTTPS": "Doğrudan HTTPS", "Tunnel HTTPS": "Tünel üzerinden HTTPS",
+                "OK, IP masked": "Başarılı, IP gizli", "Same exit IP": "Çıkış IP’si aynı",
+                "no answer": "yanıt yok", "true": "evet", "false": "hayır",
+                "skipped (route a program first)": "atlandı (önce bir programı tünele alın)",
+            }.items():
+                report = report.replace(en, tr)
+        view.setPlainText(report)
         layout = QVBoxLayout(dialog)
         layout.addWidget(view)
         copy = QPushButton(t("Copy report", "Raporu kopyala"))

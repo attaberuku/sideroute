@@ -163,7 +163,10 @@ systemd unit. Shared interpreters, programs inside a terminal's unit and externa
 not be detected. Moving an executable can require selecting it again.
 
 **New launches can connect directly before Sideroute moves them.** The user service listens for
-new systemd units and checks again every four seconds for missed launches. It tries to close
+new systemd units and checks again every four seconds for missed launches.
+In an Ubuntu 24.04 VM, Firefox menu launches took 56 and 95 ms on GNOME and 28 ms on Plasma
+from process start to joining the tunnel (10 ms clock resolution). These are observations, not a
+time limit. Sideroute tries to close
 established public TCP and UDP connections after the move. This cannot undo traffic already sent
 or reliably close every socket. For first-connection protection, fully exit the program and start
 it with `sideroute run COMMAND` so it inherits the tunnel from the start.

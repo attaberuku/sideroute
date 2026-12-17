@@ -9,6 +9,8 @@ if command -v pacman >/dev/null; then
 elif command -v dnf >/dev/null; then
     dnf install -y sudo shadow-utils util-linux findutils
 elif command -v zypper >/dev/null; then
+    # Tumbleweed mirrors occasionally change snapshots during refresh.
+    zypper --non-interactive refresh || zypper --non-interactive refresh --force
     zypper --non-interactive install sudo shadow util-linux findutils
 else
     apt-get update -qq

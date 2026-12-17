@@ -466,10 +466,12 @@ fn probe_warp_ports(c: &mut PairResponse, ports: &[u16]) -> Result<(), String> {
     }
     if !ok {
         c.endpoint = format!("{host}:{}", ports[0]);
-        eprintln!("warning: no answer from Cloudflare WARP on UDP ports {ports:?}; this network may block it");
     }
     if !was_up {
         down()?;
+    }
+    if !ok {
+        return Err(format!("no answer from Cloudflare WARP on UDP ports {ports:?}; this network may block it"));
     }
     Ok(())
 }
@@ -525,11 +527,12 @@ fn pair(code: Option<&String>) -> Result<(), String> {
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| vec![2408]);
         let was_up = link_exists();
-        if let Err(e) = probe_warp_ports(&mut resp, &ports) {
-            if !was_up { let _ = down(); }
-            eprintln!("warning: could not test the WARP connection: {e}");
-        }
+        let probe = probe_warp_ports(&mut resp, &ports);
         save_config(&resp)?;
+        if let Err(e) = probe {
+            if was_up { up(None)?; } else if link_exists() { down()?; }
+            return Err(format!("WARP registered, but the connection test failed: {e}"));
+        }
     }
     if use_warp {
         println!("using Cloudflare WARP ({}, tunnel address {})", resp.endpoint, resp.client_address);

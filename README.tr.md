@@ -164,7 +164,10 @@ biriminde açılması için masaüstü menüsünü kullan. Ortak yorumlayıcıla
 programlar ve harici yardımcılar algılanmayabilir. Dosyayı taşırsan tekrar seçmen gerekebilir.
 
 **Yeniden açılan program tünele taşınmadan önce doğrudan bağlanabilir.** Kullanıcı servisi yeni
-systemd birimlerini dinler ve kaçırdığı açılışları dört saniyede bir denetler. Taşıma sonrasında
+systemd birimlerini dinler ve kaçırdığı açılışları dört saniyede bir denetler. Ubuntu 24.04 sanal
+makinesinde menüden açılan Firefox’un süreç başlangıcından tünele taşınmasına kadar GNOME’da
+56 ve 95 ms, Plasma’da 28 ms geçti (saat çözünürlüğü 10 ms). Bu ölçümler üst sınır değildir.
+Taşıma sonrasında
 internete açık TCP ve UDP bağlantılarını kapatmayı dener. Gönderilmiş veriler geri alınamaz ve
 bazı bağlantılar açık kalabilir. İlk bağlantıdan itibaren tüneli kullanmak için programı tamamen
 kapatıp `sideroute run KOMUT` ile başlat.
