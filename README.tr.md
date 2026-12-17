@@ -275,6 +275,7 @@ Normalde internet sağlayıcının görebildiği kadarını. İçeriği yine HTT
 Henüz imzalanmamış olan kurulum dosyası bir ağ sürücüsü kurar. Bu işlem uyarılara yol açabilir.
 Antivirüsü açık tut. Yalnızca projenin sürüm sayfasından indir ve dosyayı sürümün `SHA256SUMS`
 listesiyle karşılaştır. Değerler farklıysa veya indirmeyi doğrulayamıyorsan devam etme.
+[Kurulumun neleri değiştirdiğini ve yanlış algılamayı nasıl bildireceğini öğren.](docs/false-positives.md#türkçe)
 
 **GoodbyeDPI veya zapret ile çalışır mı?**
 Sideroute kullanırken onları kapat. Ağ paketlerini değiştirdikleri için tünelden geçen bağlantıları

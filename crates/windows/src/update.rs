@@ -1,6 +1,4 @@
 //! Explicit, read-only check. Only open our fixed releases URL after confirmation.
-use std::os::windows::process::CommandExt;
-use std::process::Command;
 
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONINFORMATION, MB_YESNO, MessageBoxW, SW_SHOWNORMAL};
@@ -21,13 +19,7 @@ fn version(text: &str) -> Option<[u32; 3]> {
 
 fn latest() -> Option<String> {
     // HEAD follows GitHub's latest stable release redirect without an API token.
-    let output = Command::new(crate::setup::system32("curl.exe"))
-        .args(["-q", "--proto", "=https", "-fsSIL", "--max-time", "12", "-o", "NUL", "-w", "%{url_effective}"])
-        .arg(format!("{RELEASES}latest"))
-        .creation_flags(0x08000000)
-        .output().ok()?;
-    if !output.status.success() { return None; }
-    let text = std::str::from_utf8(&output.stdout).ok()?;
+    let text = crate::http::latest().ok()?;
     let tag = text.strip_prefix(RELEASES)?.strip_prefix("tag/")?;
     version(tag)?;
     Some(tag.into())

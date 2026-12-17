@@ -238,6 +238,15 @@ fn page(h: HWND, next: Page, message: &str) {
     } else {
         t("Install", "Kur")
     };
+    let setup_note = || {
+        if crate::redirect::installed() {
+            t("Setup uses the installed ProxiFyre. WARP terms apply if selected.",
+              "Kurulu ProxiFyre kullanılır. WARP’ı seçersen kullanım koşulları geçerlidir.")
+        } else {
+            t("Setup downloads and installs ProxiFyre and its network filter driver.\r\nWARP terms apply if selected.",
+              "ProxiFyre ve ağ filtresi sürücüsü indirilip kurulur.\r\nWARP’ı seçersen kullanım koşulları geçerlidir.")
+        }
+    };
     let (title, sub, summary, note, action) = match next {
         Page::Welcome if w.remove => (
             t("Remove Sideroute?", "Sideroute kaldırılsın mı?"),
@@ -271,20 +280,14 @@ fn page(h: HWND, next: Page, message: &str) {
                     "Cloudflare WARP’ı ücretsiz kullan. Kurulumdan sonra uygulamalarını seç.",
                 )
             },
-            t(
-                "Sideroute installs ProxiFyre and its network driver. Cloudflare’s terms apply when you use WARP.",
-                "Kurulum ProxiFyre’ı ve ağ sürücüsünü yükler. WARP’ı seçersen Cloudflare’ın kullanım koşulları geçerlidir.",
-            ),
+            setup_note(),
             install,
         ),
         Page::Options => (
             "",
             "",
             t("Choose a connection", "Bağlantını seç"),
-            t(
-                "Setup installs ProxiFyre and its driver. WARP terms apply if selected.",
-                "ProxiFyre ve sürücüsü kurulur. WARP’ı seçersen kullanım koşulları geçerlidir.",
-            ),
+            setup_note(),
             install,
         ),
         Page::Progress => (
@@ -427,7 +430,6 @@ fn start(h: HWND) {
             setup::uninstall(purge).map(|_| String::new())
         } else {
             setup::install(&opts, &|n, text| post(STEP, n as _, text.into()))
-                .and_then(|s| setup::start_tray().map(|_| s))
         };
         match result {
             Ok(s) => post(DONE, 1, s),

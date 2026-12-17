@@ -272,6 +272,7 @@ internet provider otherwise would. HTTPS still protects the content.
 The unsigned installer sets up a network driver, which can trigger alerts. Keep antivirus enabled.
 Download only from this project's releases, check the file against the release's `SHA256SUMS`,
 and stop if the checksum differs or you cannot verify the download.
+[See what setup changes and how to report a possible false positive.](docs/false-positives.md)
 
 **Does it work with GoodbyeDPI or zapret?**
 Close them while you use Sideroute. They rewrite network packets and break connections through the
