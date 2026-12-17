@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # sideroute server installer for Debian / Ubuntu VPSes.
 #
-#   curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/server/install.sh | sudo bash
+#   curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh | sudo bash
 #
 # Safe to run again: it upgrades the binary and keeps keys, devices and settings.
 # It adds its own WireGuard interface (sroute0) and iptables rules tagged "sideroute"; it does not
@@ -21,6 +21,8 @@ set -euo pipefail
 export LC_ALL=C   # stable command output and regex ranges in any locale
 
 REPO="${SIDEROUTE_REPO:-attaberuku/sideroute}"
+# Stamped by scripts/package.sh when publishing. Only the installer URL uses latest.
+RELEASE_TAG=""
 BIN=/usr/local/bin/sideroute-server
 UNIT_DIR=/etc/systemd/system
 
@@ -60,7 +62,8 @@ if [ "$UNINSTALL" = 1 ]; then
     if [ "$PURGE" = 1 ]; then
         rm -f /etc/sideroute/{server.json,server.key,tls.crt.der,tls.key.der}
         rmdir /etc/sideroute 2>/dev/null || true
-        rm -rf /var/lib/sideroute
+        rm -f /var/lib/sideroute/state.{json,lock,tmp}
+        rmdir /var/lib/sideroute 2>/dev/null || true
         say "removed, including keys and paired devices"
     else
         say "removed (keys and devices kept in /etc/sideroute and /var/lib/sideroute; --purge deletes them)"
@@ -68,6 +71,47 @@ if [ "$UNINSTALL" = 1 ]; then
     exit 0
 fi
 
+# ---- binary --------------------------------------------------------------------------------------
+case "$(uname -m)" in
+    x86_64|amd64)  ARCH=x86_64 ;;
+    aarch64|arm64) ARCH=aarch64 ;;
+    *) die "unsupported CPU architecture: $(uname -m)" ;;
+esac
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+SRC_DIR=""   # a source checkout, when the script is run from one (not via curl | bash)
+if [ -f "${BASH_SOURCE[0]:-}" ]; then SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; fi
+
+build_from_source() {
+    local dir="$SRC_DIR"
+    if [ ! -f "$dir/Cargo.toml" ] || ! grep -q sideroute "$dir/Cargo.toml" 2>/dev/null; then
+        command -v git >/dev/null || apt-get install -y -qq git >/dev/null
+        dir="$TMP/src"; git clone -q --depth 1 ${RELEASE_TAG:+--branch "$RELEASE_TAG"} "https://github.com/$REPO.git" "$dir"
+    fi
+    if ! command -v cargo >/dev/null && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+        die "install Rust first to use --from-source"
+    fi
+    say "building sideroute-server (this can take a few minutes on a small VPS)"
+    (cd "$dir" && PATH="$HOME/.cargo/bin:$PATH" cargo build --release --locked -p sideroute-server)
+    BINARY="$dir/target/release/sideroute-server"
+}
+
+if [ -n "$BINARY" ]; then
+    [ -x "$BINARY" ] || die "$BINARY is not an executable"
+elif [ "$FROM_SOURCE" = 1 ]; then
+    build_from_source
+else
+    asset="sideroute-server-$ARCH-linux-musl"
+    [ -n "$RELEASE_TAG" ] || die "Use https://github.com/$REPO/releases/latest/download/install-server.sh or --from-source"
+    base="https://github.com/$REPO/releases/download/$RELEASE_TAG"
+    say "downloading $asset"
+    if curl -fsSL -o "$TMP/$asset" "$base/$asset" && curl -fsSL -o "$TMP/SHA256SUMS" "$base/SHA256SUMS"; then
+        (cd "$TMP" && grep " $asset\$" SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch for $asset"
+        chmod +x "$TMP/$asset"; BINARY="$TMP/$asset"
+    else
+        die "release download failed; no software installed from unverified sources"
+    fi
+fi
+"$BINARY" version >/dev/null || die "$BINARY does not run on this system"
 # ---- packages ------------------------------------------------------------------------------------
 command -v apt-get >/dev/null || die "this installer supports Debian and Ubuntu (apt). Other distros: see README"
 need=()
@@ -91,46 +135,6 @@ if ! ip link show sroute0 >/dev/null 2>&1; then
     ip link del sroute0-probe
 fi
 
-# ---- binary --------------------------------------------------------------------------------------
-case "$(uname -m)" in
-    x86_64|amd64)  ARCH=x86_64 ;;
-    aarch64|arm64) ARCH=aarch64 ;;
-    *) die "unsupported CPU architecture: $(uname -m)" ;;
-esac
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-SRC_DIR=""   # a source checkout, when the script is run from one (not via curl | bash)
-if [ -f "${BASH_SOURCE[0]:-}" ]; then SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; fi
-
-build_from_source() {
-    local dir="$SRC_DIR"
-    if [ ! -f "$dir/Cargo.toml" ] || ! grep -q sideroute "$dir/Cargo.toml" 2>/dev/null; then
-        command -v git >/dev/null || apt-get install -y -qq git >/dev/null
-        dir="$TMP/src"; git clone -q --depth 1 "https://github.com/$REPO.git" "$dir"
-    fi
-    if ! command -v cargo >/dev/null && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
-        die "install Rust first to use --from-source"
-    fi
-    say "building sideroute-server (this can take a few minutes on a small VPS)"
-    (cd "$dir" && PATH="$HOME/.cargo/bin:$PATH" cargo build --release --locked -p sideroute-server)
-    BINARY="$dir/target/release/sideroute-server"
-}
-
-if [ -n "$BINARY" ]; then
-    [ -x "$BINARY" ] || die "$BINARY is not an executable"
-elif [ "$FROM_SOURCE" = 1 ]; then
-    build_from_source
-else
-    asset="sideroute-server-$ARCH-linux-musl"
-    base="https://github.com/$REPO/releases/latest/download"
-    say "downloading $asset"
-    if curl -fsSL -o "$TMP/$asset" "$base/$asset" && curl -fsSL -o "$TMP/SHA256SUMS" "$base/SHA256SUMS"; then
-        (cd "$TMP" && grep " $asset\$" SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch for $asset"
-        chmod +x "$TMP/$asset"; BINARY="$TMP/$asset"
-    else
-        die "release download failed; no software installed from unverified sources"
-    fi
-fi
-"$BINARY" version >/dev/null || die "$BINARY does not run on this system"
 install -m 755 -o root -g root "$BINARY" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 say "installed $("$BIN" version)"
 
@@ -144,10 +148,17 @@ if [ -z "$ENDPOINT" ] && [ ! -f /etc/sideroute/server.json ]; then
 fi
 [ -n "$ENDPOINT" ] && INIT_ARGS+=(--endpoint "$ENDPOINT")
 # Stop with the old configuration so a port change removes the old firewall rules.
+restart=()
 if systemctl is-active -q sideroute-wg.service; then
+    restart+=(sideroute-wg.service)
+    if systemctl is-active -q sideroute.service; then restart+=(sideroute.service); fi
     systemctl stop sideroute-wg.service
 fi
-"$BIN" init "${INIT_ARGS[@]}"
+if ! "$BIN" init "${INIT_ARGS[@]}"; then
+    # init validates the replacement before atomically saving it.
+    if [ "${#restart[@]}" -gt 0 ]; then systemctl start "${restart[@]}"; fi
+    die "server configuration failed"
+fi
 
 echo 'net.ipv4.ip_forward = 1' > /etc/sysctl.d/99-sideroute.conf
 sysctl -q -w net.ipv4.ip_forward=1
@@ -163,7 +174,8 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=$BIN up
-ExecStop=$BIN down
+# Also remove partial firewall rules if up fails halfway through.
+ExecStopPost=$BIN down
 
 [Install]
 WantedBy=multi-user.target

@@ -12,14 +12,8 @@ jobs:
       - run: cargo build --locked --workspace
       - run: cargo test --locked --workspace
       - run: for file in server/install.sh client/install.sh tests/*.sh scripts/*.sh; do bash -n "$file"; done
-      - name: Stage local client release
-        run: |
-          mkdir -p dist/sideroute-linux-x86_64/share
-          cp -r client/* dist/sideroute-linux-x86_64/share/
-          cp target/debug/sideroute{,-helper} dist/sideroute-linux-x86_64/
-          cd dist
-          tar czf sideroute-linux-x86_64.tar.gz sideroute-linux-x86_64
-          sha256sum *.tar.gz >SHA256SUMS
+      - run: scripts/package.sh --stage target/debug x86_64
+      - run: scripts/package.sh --installers v0-ci
       - run: bash tests/linux-install.sh
   dependencies:
     runs-on: ubuntu-24.04

@@ -197,7 +197,7 @@ impl Service {
         helper(&["up"]).map(|_| ())
     }
 
-    async fn move_to(&self, pids: &[u32], slice: &str, name: &str) -> zbus::Result<()> {
+    async fn move_to(&self, pids: &[u32], slice: &str, name: &str) -> zbus::Result<String> {
         let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let clean: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
         let tunnel = slice == SLICE;
@@ -205,6 +205,8 @@ impl Service {
         let description = format!("{name} ({})", if tunnel { "Sideroute" } else { "direct" });
         let props: Vec<(&str, Value)> = vec![
             ("PIDs", Value::from(pids.to_vec())),
+            // Allow AttachProcessesToUnit to collect late forks.
+            ("Delegate", Value::from(true)),
             ("Slice", Value::from(slice)),
             ("Description", Value::from(description.as_str())),
         ];
@@ -213,7 +215,7 @@ impl Service {
         // StartTransientUnit returns a job path before the PIDs have moved.
         for _ in 0..1500 {
             if pids.iter().all(|&p| cgroup_of(p).map_or(true, |c| c.ends_with(&unit))) {
-                return Ok(());
+                return Ok(unit);
             }
             thread::sleep(Duration::from_millis(2));
         }
@@ -230,12 +232,30 @@ impl Service {
     }
 
     async fn apply(&mut self, app: &apps::App, enable: bool) -> Result<(), String> {
-        let pids = app_processes(app.pid);
+        let source = cgroup_of(app.pid)?;
+        let mut pids = app_processes(app.pid);
         if !pids.contains(&app.pid) || apps::identity(app.pid).is_none_or(|(id, _)| id != app.id) {
             return Err("program exited".into());
         }
-        self.move_to(&pids, if enable { SLICE } else { "app.slice" }, &app.name)
+        let dedicated = source.ends_with(".scope") && procs(&source).iter().all(|p| pids.contains(p));
+        let unit = self.move_to(&pids, if enable { SLICE } else { "app.slice" }, &app.name)
             .await.map_err(|e| e.to_string())?;
+        // A browser can fork (and reparent) a helper between the process
+        // snapshot and the move. Drain only the original, dedicated scope.
+        if dedicated {
+            for _ in 0..4 {
+                let late: Vec<_> = procs(&source).into_iter()
+                    .filter(|p| fs::metadata(format!("/proc/{p}")).is_ok_and(|m| m.uid() == uid()))
+                    .collect();
+                if late.is_empty() { break; }
+                let attached = self.systemd("AttachProcessesToUnit", &(unit.as_str(), "", &late)).await;
+                pids.extend(late);
+                if let Err(e) = attached {
+                    Self::kill_sockets(&pids);
+                    return Err(e.to_string());
+                }
+            }
+        }
         Self::kill_sockets(&pids);
         Ok(())
     }
@@ -281,12 +301,14 @@ impl Service {
             self.ensure_up().await?;
             self.ready = true;
         }
+        // A sandbox refusing migration must not starve other saved apps.
+        let mut result = Ok(());
         for app in apps::running() {
             if !app.routed && choices.contains_key(&app.id) {
-                self.apply(&app, true).await?;
+                result = result.and(self.apply(&app, true).await);
             }
         }
-        Ok(())
+        result
     }
 }
 
@@ -472,6 +494,7 @@ fn desktop_state() -> Result<(), String> {
             available.insert(app.id, (app.name, app.pid));
         }
     }
+    available.retain(|id, _| !active.contains_key(id));
     let mut state = health(&s);
     if failed || (!active.is_empty() && state == "down") { state = "broken"; }
     println!("{}", serde_json::json!({

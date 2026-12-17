@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # sideroute Linux client installer. Run it as your normal user (it asks for sudo when needed):
 #
-#   curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/client/install.sh | bash
+#   curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh | bash
 #
 # It installs sideroute + sideroute-helper to /usr/local/bin, a sudoers rule that lets you run
 # only the helper's up/down/status/kill-sockets commands without a password, systemd user units,
@@ -19,6 +19,8 @@ DESKTOP_LOCALE="${LC_ALL:-}"
 export LC_ALL=C   # stable command output and regex ranges in any locale
 
 REPO="${SIDEROUTE_REPO:-attaberuku/sideroute}"
+# Stamped by scripts/package.sh when publishing. Only the installer URL uses latest.
+RELEASE_TAG=""
 PREFIX=/usr/local/bin
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 DBUS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/dbus-1/services"
@@ -66,6 +68,51 @@ ICON="$DATA_HOME/icons/hicolor/scalable/apps/sideroute.svg"
 SHARE=/usr/local/share/sideroute
 H="$PREFIX/sideroute-helper"
 export PATH="$PATH:/usr/sbin:/sbin"
+# Verify the complete release before changing the machine or prompting for privileges.
+if [ "$UNINSTALL" = 0 ]; then
+    # ---- binaries and data files ---------------------------------------------------------------------
+    case "$(uname -m)" in
+        x86_64|amd64)  ARCH=x86_64 ;;
+        aarch64|arm64) ARCH=aarch64 ;;
+        *) die "unsupported CPU architecture: $(uname -m)" ;;
+    esac
+    TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+    SRC_DIR=""   # a source checkout, when the script is run from one (not via curl | bash)
+    if [ -f "${BASH_SOURCE[0]:-}" ]; then SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; fi
+    [ -z "$RELEASE_TAG" ] && [ -n "$SRC_DIR" ] && [ -f "$SRC_DIR/Cargo.toml" ] && [ -z "$FROM_SOURCE" ] && FROM_SOURCE=1
+
+    if [ "$FROM_SOURCE" = 1 ]; then
+        if [ -z "$SRC_DIR" ] || [ ! -f "$SRC_DIR/Cargo.toml" ]; then
+            command -v git >/dev/null || die "git is needed to build from source"
+            SRC_DIR="$TMP/src"; git clone -q --depth 1 ${RELEASE_TAG:+--branch "$RELEASE_TAG"} "https://github.com/$REPO.git" "$SRC_DIR"
+        fi
+        CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
+        [ -x "$CARGO" ] || die "cargo not found; install Rust from https://rustup.rs or use a release"
+        say "building sideroute"
+        (cd "$SRC_DIR" && "$CARGO" build --release --locked -p sideroute-client)
+        BIN_DIR="$SRC_DIR/target/release"
+        DATA="$SRC_DIR/client"
+    else
+        asset="sideroute-linux-$ARCH.tar.gz"
+        [ -n "$RELEASE_TAG" ] || die "Use https://github.com/$REPO/releases/latest/download/install-client.sh or --from-source"
+        base="https://github.com/$REPO/releases/download/$RELEASE_TAG"
+        say "downloading $asset"
+        curl -fsSL -o "$TMP/$asset" "$base/$asset" || die "download failed ($base/$asset)"
+        curl -fsSL -o "$TMP/SHA256SUMS" "$base/SHA256SUMS" || die "download failed (SHA256SUMS)"
+        (cd "$TMP" && grep " $asset\$" SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch for $asset"
+        tar -xzf "$TMP/$asset" -C "$TMP"
+        BIN_DIR="$TMP/sideroute-linux-$ARCH"
+        DATA="$BIN_DIR/share"
+    fi
+    for f in "$BIN_DIR/sideroute" "$BIN_DIR/sideroute-helper" "$DATA/systemd/sideroute.service" \
+        "$DATA/systemd/sideroute-holder.service" "$DATA/systemd/app-sideroute.slice" "$DATA/dbus/$DBUS_NAME.service" \
+        "$DATA/kwin/metadata.json" "$DATA/kwin/contents/code/main.js" \
+        "$DATA/desktop/desktop.py" "$DATA/desktop/sideroute.svg" "$DATA/desktop/sideroute.desktop" "$DATA/install.sh"; do
+        [ -f "$f" ] || die "missing $f"
+    done
+
+fi
+
 sudo -n true 2>/dev/null || sudo -v
 sudo test ! -f /etc/sideroute/server.json || die "install the client on a separate computer from the server"
 # One machine-wide interface, key and ruleset. A second installation
@@ -99,12 +146,18 @@ stop_desktop() {
     fi
 }
 
+kwin_script() {
+    busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting "$@" 2>/dev/null
+}
+
 kwin_reload() {
-    local q
-    for q in qdbus6 qdbus; do
-        command -v "$q" >/dev/null && { "$q" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true; return; }
-    done
-    dbus-send --session --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+    busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || return 0
+    # KWin can cache the package list until the next login. Activate the
+    # installed script explicitly if reconfiguration missed it.
+    if [ "$UNINSTALL" = 0 ] && [ "$(kwin_script isScriptLoaded s sideroute)" = "b false" ]; then
+        kwin_script loadScript ss "$DATA_HOME/kwin/scripts/sideroute/contents/code/main.js" sideroute >/dev/null || return 0
+        kwin_script start >/dev/null || true
+    fi
 }
 
 if [ "$UNINSTALL" = 1 ]; then
@@ -129,6 +182,10 @@ if [ "$UNINSTALL" = 1 ]; then
         kpackagetool6 --type=KWin/Script -r sideroute >/dev/null 2>&1 || true
         command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kwinrc --group Plugins --key siderouteEnabled --delete
         kwin_reload
+        kwin_script unloadScript s sideroute >/dev/null || true
+        # Removing a package does not release its persistent global shortcut.
+        busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss kwin SiderouteToggle >/dev/null 2>&1 || true
+        command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kglobalshortcutsrc --group kwin --key SiderouteToggle --delete
     fi
     sudo rm -f "$SHARE"/{desktop.py,sideroute.svg,install.sh}
     sudo rmdir "$SHARE" 2>/dev/null || true
@@ -158,43 +215,6 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 for t in wg nft ip ss pkexec curl tar; do command -v "$t" >/dev/null || die "$t is still missing"; done
 qt_ready || die "Python 3 needs PyQt6 with DBus and SVG support"
-
-# ---- binaries and data files ---------------------------------------------------------------------
-case "$(uname -m)" in
-    x86_64|amd64)  ARCH=x86_64 ;;
-    aarch64|arm64) ARCH=aarch64 ;;
-    *) die "unsupported CPU architecture: $(uname -m)" ;;
-esac
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-SRC_DIR=""   # a source checkout, when the script is run from one (not via curl | bash)
-if [ -f "${BASH_SOURCE[0]:-}" ]; then SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; fi
-[ -n "$SRC_DIR" ] && [ -f "$SRC_DIR/Cargo.toml" ] && [ -z "$FROM_SOURCE" ] && FROM_SOURCE=1
-
-if [ "$FROM_SOURCE" = 1 ]; then
-    if [ -z "$SRC_DIR" ] || [ ! -f "$SRC_DIR/Cargo.toml" ]; then
-        command -v git >/dev/null || die "git is needed to build from source"
-        SRC_DIR="$TMP/src"; git clone -q --depth 1 "https://github.com/$REPO.git" "$SRC_DIR"
-    fi
-    CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
-    [ -x "$CARGO" ] || die "cargo not found; install Rust from https://rustup.rs or use a release"
-    say "building sideroute"
-    (cd "$SRC_DIR" && "$CARGO" build --release --locked -p sideroute-client)
-    BIN_DIR="$SRC_DIR/target/release"
-    DATA="$SRC_DIR/client"
-else
-    asset="sideroute-linux-$ARCH.tar.gz"
-    base="https://github.com/$REPO/releases/latest/download"
-    say "downloading $asset"
-    curl -fsSL -o "$TMP/$asset" "$base/$asset" || die "download failed ($base/$asset)"
-    curl -fsSL -o "$TMP/SHA256SUMS" "$base/SHA256SUMS" || die "download failed (SHA256SUMS)"
-    (cd "$TMP" && grep " $asset\$" SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch for $asset"
-    tar -xzf "$TMP/$asset" -C "$TMP"
-    BIN_DIR="$TMP/sideroute-linux-$ARCH"
-    DATA="$BIN_DIR/share"
-fi
-for f in "$BIN_DIR/sideroute" "$BIN_DIR/sideroute-helper" "$DATA/systemd/sideroute.service" "$DATA/kwin/metadata.json" "$DATA/desktop/desktop.py" "$DATA/desktop/sideroute.svg" "$DATA/desktop/sideroute.desktop" "$DATA/install.sh"; do
-    [ -e "$f" ] || die "missing $f"
-done
 
 stop_desktop
 say "installing to $PREFIX"

@@ -47,11 +47,13 @@ jobs:
     needs: [build, windows]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - run: cd dist && sha256sum sideroute-server-*-linux-musl sideroute-linux-*.tar.gz SiderouteSetup.exe > SHA256SUMS
+      - run: scripts/package.sh --installers "$GITHUB_REF_NAME"
+      - run: cd dist && sha256sum SiderouteSetup.exe >> SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
