@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Sideroute
-Comment=Route running programs through a VPN
-Comment[tr]=Çalışan programları VPN üzerinden bağla
+Comment=Choose which apps use the VPN
+Comment[tr]=VPN kullanacak uygulamaları seç
 Exec=/usr/bin/python3 -I /usr/local/share/sideroute/desktop.py
 Icon=sideroute
 Categories=Network;

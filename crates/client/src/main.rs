@@ -221,7 +221,7 @@ impl Service {
         let mut choices = apps::load()?;
         let instances: Vec<_> = apps::running().into_iter().filter(|a| a.id == id).collect();
         if enable {
-            let app = instances.first().ok_or("program exited")?;
+            let app = instances.first().ok_or("app closed")?;
             self.ensure_up().await?;
             self.ready = true;
             self.paused = false;
@@ -239,12 +239,12 @@ impl Service {
 
     async fn toggle_pid(&mut self, pid: u32) -> Result<&'static str, String> {
         let app = apps::running().into_iter().find(|a| a.pids.contains(&pid))
-            .ok_or("unsupported program or session process")?;
+            .ok_or("unsupported app or session process")?;
         self.change(&app.id, !app.routed).await?;
         let (title, body, icon, result) = if app.routed {
-            (local("Tunnel off", "Tünel kapalı"), local("now connects directly.", "artık doğrudan bağlanıyor."), "network-wired", "direct")
+            (local("Direct connection", "Doğrudan bağlantı"), local("now connects directly.", "artık doğrudan bağlanıyor."), "network-wired", "direct")
         } else {
-            (local("Tunnel on", "Tünel açık"), local("moved to the tunnel.", "tünele alındı."), "network-vpn", "tunnel")
+            (local("Using Sideroute", "Sideroute bağlantısı"), local("now uses Sideroute.", "artık Sideroute kullanıyor."), "network-vpn", "tunnel")
         };
         notify(title, &format!("{} {body}", app.name), icon);
         Ok(result)
@@ -356,7 +356,7 @@ impl Service {
         let _ = self.systemd("StopUnit", &(HOLDER, "replace")).await;
         match helper(&["down"]) {
             Ok(_) => {
-                notify(local("Tunnel off", "Tünel kapalı"), local("All programs connect directly.", "Tüm programlar doğrudan bağlanıyor."), "network-wired");
+                notify(local("Tunnel off", "Tünel kapalı"), local("All apps connect directly.", "Tüm uygulamalar doğrudan bağlanıyor."), "network-wired");
                 "ok".into()
             }
             Err(e) => format!("error: {e}"),
@@ -507,7 +507,7 @@ fn report() -> Result<(), String> {
             println!("Same exit IP: {}", a == b);
         }
     } else {
-        println!("Tunnel HTTPS: skipped (route a program first)");
+        println!("Tunnel HTTPS: skipped (select an app first)");
     }
     Ok(())
 }

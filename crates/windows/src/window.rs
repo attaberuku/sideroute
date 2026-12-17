@@ -15,8 +15,9 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::{LibraryLoader::GetModuleHandleW, Registry::*},
     UI::{
-        Controls::{DRAWITEMSTRUCT, ODS_SELECTED},
+        Controls::{DRAWITEMSTRUCT, EM_GETRECT, ODS_SELECTED},
         HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem},
+        Shell::{DefSubclassProc, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
 };
@@ -205,6 +206,31 @@ fn draw(d: &DRAWITEMSTRUCT) {
     });
 }
 
+// The system cue banner ignores WM_CTLCOLOREDIT and is too dim on the dark panel.
+unsafe extern "system" fn dark_search(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    unsafe {
+        let result = DefSubclassProc(hwnd, msg, wp, lp);
+        if msg == WM_PAINT && GetWindowTextLengthW(hwnd) == 0 {
+            let mut rect = RECT::default();
+            SendMessageW(hwnd, EM_GETRECT, 0, (&mut rect as *mut RECT) as _);
+            let dc = GetDC(hwnd);
+            let old = SelectObject(dc, SendMessageW(hwnd, WM_GETFONT, 0, 0) as _);
+            SetBkMode(dc, TRANSPARENT as _);
+            SetTextColor(dc, 0xcac4be);
+            DrawTextW(
+                dc,
+                wide(t("Find an app…", "Uygulama ara…")).as_ptr(),
+                -1,
+                &mut rect,
+                DT_LEFT | DT_SINGLELINE | DT_NOPREFIX,
+            );
+            SelectObject(dc, old);
+            ReleaseDC(hwnd, dc);
+        }
+        result
+    }
+}
+
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CLOSE => {
@@ -246,7 +272,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     refresh(hwnd);
                 },
                 (MORE, 0) => tray::show_menu(UI.with_borrow(|ui| ui.tray), true),
-                (SEARCH, EN_CHANGE) => refresh(hwnd),
+                (SEARCH, EN_CHANGE) => {
+                    unsafe {
+                        InvalidateRect(child(hwnd, SEARCH), null(), 1);
+                    }
+                    refresh(hwnd);
+                }
                 (2, 0) => unsafe {
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
                 },
@@ -453,12 +484,14 @@ fn create(tray: HWND) -> HWND {
             WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
             0,
         );
-        SendMessageW(
-            search,
-            0x1501,
-            1,
-            wide(t("Find an app…", "Uygulama ara…")).as_ptr() as _,
-        );
+        if !dark || SetWindowSubclass(search, Some(dark_search), 1, 0) == 0 {
+            SendMessageW(
+                search,
+                0x1501,
+                1,
+                wide(t("Find an app…", "Uygulama ara…")).as_ptr() as _,
+            );
+        }
         for (id, top, ht) in [(SAVED, 104, split), (RUNNING, y + 82, height - y - 100)] {
             add(
                 "STATIC",

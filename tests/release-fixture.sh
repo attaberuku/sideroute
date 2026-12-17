@@ -5,7 +5,7 @@ set -euo pipefail
 (cd dist && sha256sum -c SHA256SUMS)
 web="$(mktemp -d)"
 mkdir -p "$web/releases/latest/download" "$web/releases/download"
-ln -s "$PWD/dist" "$web/releases/download/v0-ci"
+ln -s "$PWD/dist" "$web/releases/download/${RELEASE_TAG:-v0-ci}"
 python3 - "$web" <<'PY' &
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os, sys

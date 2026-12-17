@@ -24,14 +24,14 @@ def t(en, tr):
 
 DETAILS = t("Details", "Ayrıntılar")
 ADVANCED = t("Advanced options", "Gelişmiş seçenekler")
-ROUTE = t("Off · running apps", "Kapalı · açık uygulamalar")
-EMPTY = t("Choose an app below to turn Sideroute on.", "Sideroute’u açmak için aşağıdan bir uygulama seçin.")
-REMOVE = t("On · saved apps", "Açık · kayıtlı uygulamalar")
+ROUTE = t("Other running apps", "Çalışan diğer uygulamalar")
+EMPTY = t("Choose an app below to use Sideroute.", "Sideroute ile bağlanacak uygulamayı aşağıdan seçin.")
+REMOVE = t("Using Sideroute", "Sideroute kullananlar")
 PAIR = t("Pair with my server", "Sunucumla eşleştir")
 WARP = t("Use Cloudflare WARP", "Cloudflare WARP kullan")
-OFF = t("Route all programs directly", "Tüm programları doğrudan bağla")
+OFF = t("Clear selections and connect all apps directly", "Seçimleri temizle ve tüm uygulamaları doğrudan bağla")
 REPORT = t("Troubleshooting report", "Sorun giderme raporu")
-QUIT = t("Quit (programs connect directly)", "Çık (programlar doğrudan bağlanır)")
+QUIT = t("Quit (apps connect directly)", "Çık (uygulamalar doğrudan bağlanır)")
 
 
 def desktop_palette(app):
@@ -173,7 +173,7 @@ class Desktop(QWidget):
         label.setObjectName("section")
         layout.addWidget(label)
         self.search = QLineEdit()
-        self.search.setPlaceholderText(t("Find a program…", "Program ara…"))
+        self.search.setPlaceholderText(t("Find an app…", "Uygulama ara…"))
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
         layout.addWidget(self.search)
@@ -245,13 +245,13 @@ class Desktop(QWidget):
     def render(self, state):
         provider = "Cloudflare WARP" if state["warp"] else t("My server", "Sunucum")
         status = {
-            "unknown": t("Helper unavailable. Run the installer again.", "Yardımcıya ulaşılamıyor. Kurulumu tekrarlayın."),
+            "unknown": t("Sideroute service unavailable. Run the installer again.", "Sideroute hizmetine ulaşılamıyor. Kurulumu tekrarlayın."),
             "broken": t("Some apps may be connecting directly.", "Bazı uygulamalar doğrudan bağlanıyor olabilir."),
-            "unpaired": t("Set up Sideroute to get started.", "Başlamak için Sideroute’u kurun."),
+            "unpaired": t("Choose WARP below or pair with your server in Advanced options.", "Aşağıdan WARP’ı seçin veya Gelişmiş seçenekler’den sunucunuzla eşleştirin."),
             "down": t("Ready", "Hazır") + " · " + provider,
             "waiting": t("Connecting…", "Bağlanıyor…") + " · " + provider,
             "connected": t("Connected", "Bağlı") + " · " + provider,
-            "stale": t("No answer. Check your network", "Yanıt yok. Ağınızı denetleyin") + " · " + provider,
+            "stale": t("No response. Check your connection.", "Yanıt yok. Bağlantınızı kontrol edin.") + " · " + provider,
         }[state["health"]]
         self.setup.setVisible(state["health"] == "unpaired")
         self.status.setText(status)
@@ -274,7 +274,7 @@ class Desktop(QWidget):
                 menu = self.menu
             else:
                 menu = self.menu.addMenu(ROUTE)
-                menu.addAction(t("Search…", "Ara…"), self.present)
+                menu.addAction(self.search.placeholderText(), self.present)
             previous = view.currentRow()
             view.clear()
             rows = []
@@ -325,7 +325,7 @@ class Desktop(QWidget):
             item.setHidden(self.search.text().casefold() not in item.text().casefold())
             visible |= not item.isHidden()
         self.hint.setText(t("No matches. Try another name.", "Sonuç yok. Başka bir ad deneyin.")
-                          if self.search.text() else t("Open a program to see it here.", "Burada görmek için bir program açın."))
+                          if self.search.text() else t("Open an app to see it here.", "Açtığınız uygulamalar burada görünür."))
         self.hint.setVisible(not visible)
 
     def choose(self, item):
@@ -401,7 +401,7 @@ class Desktop(QWidget):
                 "Direct HTTPS": "Doğrudan HTTPS", "Tunnel HTTPS": "Tünel üzerinden HTTPS",
                 "OK, IP masked": "Başarılı, IP gizli", "Same exit IP": "Çıkış IP’si aynı",
                 "no answer": "yanıt yok", "true": "evet", "false": "hayır",
-                "skipped (route a program first)": "atlandı (önce bir programı tünele alın)",
+                "skipped (select an app first)": "atlandı (önce bir uygulama seçin)",
             }.items():
                 report = report.replace(en, tr)
         view.setPlainText(report)
@@ -413,7 +413,7 @@ class Desktop(QWidget):
         dialog.exec()
 
     def pair(self):
-        code, ok = QInputDialog.getText(self, PAIR, t("Paste pairing code", "Eşleştirme kodunu yapıştır"),
+        code, ok = QInputDialog.getText(self, PAIR, t("Paste the pairing code from your server.", "Sunucunuzdaki eşleştirme kodunu yapıştırın."),
                                         QLineEdit.EchoMode.Password)
         if ok and code.strip():
             self.run(["/usr/local/bin/sideroute-helper", "pair"], code.strip())
@@ -448,8 +448,8 @@ class Desktop(QWidget):
             box = QMessageBox(self)
             box.setWindowTitle(t("Sideroute warning", "Sideroute uyarısı"))
             box.setTextFormat(Qt.TextFormat.PlainText)
-            box.setText(t("Action failed. Check your connection and Advanced options.",
-                          "İşlem başarısız. Bağlantınızı ve Gelişmiş seçenekleri denetleyin."))
+            box.setText(t("Action failed. Check your connection. For a troubleshooting report, open Advanced options.",
+                          "İşlem başarısız oldu. Bağlantınızı kontrol edin. Sorun giderme raporu için Gelişmiş seçenekler’i açın."))
             box.setDetailedText(err)
             box.exec()
         elif self.after:

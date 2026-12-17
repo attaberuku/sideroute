@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>Windows ve Linux için uygulama bazlı VPN.</b><br>
-  Yalnızca seçtiğin uygulamaları, onları kapatmadan tünelden geçir. Geri kalan her şey normal
-  bağlantında kalır.
+  Örneğin tarayıcın VPN kullanırken oyunların normal bağlantını kullanabilir.
+  Seçimini değiştirmek için uygulamaları kapatman gerekmez.
 </p>
 
 <p align="center">
@@ -21,52 +21,49 @@
 
 ---
 
-Tarayıcın VPN'den geçsin ama oyunların, indirmelerin ve görüntülü aramaların geçmesin mi? Normal bir
-VPN ya hep ya hiç çalışır. **Sideroute uygulama bazında çalışır**: bir programdayken bir tuşa
-basarsın, o andan itibaren yalnızca o programın trafiği tünelden geçer. Tekrar basınca yeniden
-doğrudan bağlanır. Program bu sırada çalışmaya devam eder.
+## Hızlı başlangıç
 
-Tünelin çıkış noktası iki yerden biri olabilir:
+Ücretsiz Cloudflare WARP ile başlamak için kendi sunucuna ihtiyacın yok.
+Dilersen [kendi sunucunu kurabilirsin](#sunucun).
 
-- **Cloudflare WARP:** ücretsiz, hiçbir ayar gerekmez. Linux kurulumunda varsayılan olarak WARP kullanılır.
-- **Kendi sunucun:** herhangi bir ucuz VPS, tek komutla kurulur. Trafiğin yalnızca senin kontrol
-  ettiğin makineden geçer.
+**Windows 10/11** — [SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest/download/SiderouteSetup.exe) dosyasını indirip çalıştır.
+WARP için **Kur**’a, ardından **Bitir**’e tıkla. VPN kullanacak uygulamayı aç.
+Sideroute penceresinde **Çalışan diğer uygulamalar** altında uygulamanın yanındaki **Kapalı**’ya tıkla.
+Normal bağlantıya dönmek için **Açık**’a tıkla. Kısayol olarak uygulamadayken **Ctrl+Alt+V** tuşlarına basabilirsin.
+
+**Linux** — Normal kullanıcı hesabınla bir terminal aç. Aşağıdaki komutu çalıştır ve istendiğinde
+parolanı gir. Kurulum sırasında WARP otomatik olarak ayarlanır.
+
+```sh
+curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh | bash
+```
+
+1. Önce VPN kullanacak uygulamayı, ardından uygulamalar menüsünden **Sideroute**’u aç.
+2. **Çalışan diğer uygulamalar** altında uygulamayı işaretle. **Uygulama ara…** kutusuna adını yazabilirsin.
+3. Seçimin kaydedilir ve uygulama **Sideroute kullananlar** listesine taşınır. Normal bağlantıya dönmek için işareti kaldır.
+
+KDE Plasma 6’da uygulamadayken **Meta+Alt+V** tuşlarına basabilir veya başlık çubuğuna sağ tıklayıp
+*Bu uygulama için Sideroute’u aç/kapat* seçeneğini kullanabilirsin.
+
+WARP’ı denemek için seçtiğin tarayıcıda [bağlantı bilgilerini](https://www.cloudflare.com/cdn-cgi/trace) aç.
+`warp=on` yazıyorsa tarayıcın WARP kullanıyor. Kendi sunucunu kullanıyorsan `ip=` satırında sunucunun adresini görürsün.
 
 ## Özellikler
 
 - **Uygulama bazında, canlı.** Çalışan uygulamalar yeniden başlatılmadan tünele girer ve çıkar.
-  Linux seçimlerini kaydeder ve programın yeni yoldan bağlanabilmesi için açık bağlantıları kapatmayı dener.
-- **Tek adımda kurulum.** Windows'ta sıradan bir kurulum programı. Linux'ta ve sunucuda tek komut,
+  Sideroute seçimlerini kaydeder ve uygulamanın yeni yoldan bağlanabilmesi için açık bağlantıları kapatmayı dener.
+- **Tek adımda kurulum.** Windows'ta sıradan bir kurulum sihirbazı. Linux'ta ve sunucuda tek komut,
   artı bir eşleştirme kodu (WARP'ta o da yok).
 - **Tünel koruması.**
   - Tünel düşerse yönlendirilen bağlantılar kesilir. Windows’ta bunun için ProxiFyre filtresinin
-    çalışması gerekir. Açılışta veya filtre yeniden başlarken programlar doğrudan bağlanabilir.
-  - Filtre, seçilen uygulamaların yeni IPv6 bağlantılarını engeller. Sınırlamalar aşağıda.
+    çalışması gerekir. Açılışta veya filtre yeniden başlarken uygulamalar doğrudan bağlanabilir.
+  - Windows’ta etkin filtre, seçilen uygulamaların yeni IPv6 internet bağlantılarını engeller. Sınırlamalar aşağıda.
   - Yerel ağ adresleri (yazıcı, NAS) yerelde kalır.
 - **Güvenli eşleştirme.** Anahtarlar cihazında üretilir, özel anahtar cihazdan hiç çıkmaz.
   Eşleştirme kodu sunucunun sertifikasını sabitler.
 - **Sistemine uyar.** Windows'ta uygulama penceresi, simge ve kısayol. Linux’ta uygulama penceresi ve
   sistem tepsisi, KDE Plasma’da ayrıca pencere menüsü ve kısayol.
 - **Küçük ve açık.** Rust ile yazıldı, WireGuard üzerine kurulu, MIT / Apache-2.0 çift lisanslı.
-
-## Hızlı başlangıç
-
-| | |
-|---|---|
-| **Windows 10/11** | **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)**'yi indir ve çalıştır. Ücretsiz WARP için *Kur*’u, sunucu kodu için *Gelişmiş seçenekler*’i seç. |
-| **Linux** | `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh \| bash` <br>Parolanı gir. WARP otomatik olarak kurulur. |
-| **Kendi sunucun** (isteğe bağlı) | Debian/Ubuntu bir VPS'te: `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh \| sudo bash` <br>Eşleştirme kodunu (ve QR kodunu) yazdırır. |
-
-Sonra:
-
-- **Windows:** **Bitir**’i seç. Sideroute’ta çalışan programı bul ve **Kapalı**’ya tıklayarak
-  tüneli aç. Doğrudan bağlantıya dönmek için **Açık**’a tıkla.
-- **KDE Plasma:** **`Meta+Alt+V`**'ye bas ya da başlık çubuğuna sağ tıkla → *Route through
-  Sideroute*.
-- **Herhangi bir Linux masaüstü:** Önce kullanacağın uygulamayı, ardından **Sideroute**’u aç. **Kapalı** listesinden uygulamayı işaretle. Seçimin kaydedilir ve uygulama **Açık** listesine taşınır. Doğrudan bağlantı için işareti kaldır.
-
-Çalıştığını kontrol etmek için tüneldeki bir tarayıcıda https://www.cloudflare.com/cdn-cgi/trace
-adresini aç. WARP'ta `warp=on` yazar; kendi sunucunda `ip=` sunucunun adresini gösterir.
 
 ## Nasıl çalışır
 
@@ -89,7 +86,7 @@ flowchart LR
   Uygulamanın kendi gönderdiği DNS sorguları da tünele yönlendirilir.
 - **Windows.**
   - Tüneli bir WireGuard bağdaştırıcısı (wireguard-nt) taşır.
-  - ProxiFyre, seçilen programları Sideroute içindeki küçük bir SOCKS5 sunucusuna yönlendirir.
+  - ProxiFyre, seçilen uygulamaları Sideroute içindeki küçük bir SOCKS5 sunucusuna yönlendirir.
   - Bu sunucu bağlantıları tünel bağdaştırıcısına sabitler. Windows diğer trafik için normalde
     fiziksel bağdaştırıcıyı tercih eder.
 - **Eşleştirme.** Sunucunun tek kullanımlık kodu adresini, bir gizli değeri ve TLS sertifikasının
@@ -117,23 +114,23 @@ flowchart LR
 ### Windows
 
 - Başlat’tan **Sideroute**’u aç veya bildirim alanındaki simgesine sol tıkla. Pencerede
-  bağlantı durumu, kayıtlı programlar ve açık programlarda arama kutusu var. Pencereyi
+  bağlantı durumu, kayıtlı uygulamalar ve açık uygulamalarda arama kutusu var. Pencereyi
   kapatsan da Sideroute çalışır. **Ayrıntılar**, kapsanan yolları ve işlemleri gösterir.
   Canlı IPv4 TCP internet bağlantılarının yolu hedefe göre tahmin edilir. Aynı adrese ve
-  bağlantı noktasına bağlanan programlar karışabilir. UDP listelenmez. Bağlantı ayarları,
+  bağlantı noktasına bağlanan uygulamalar karışabilir. UDP listelenmez. Bağlantı ayarları,
   sorun giderme raporu, güncelleme ve çıkış **Ayrıntılar → Diğer** menüsünde.
-- **Ctrl+Alt+V**, etkin penceredeki programı tünele alır ya da geri çıkarır.
-- **Simge:** boştayken gri, tünelde program varken yeşil, bağlantı sorununda turuncu.
+- **Ctrl+Alt+V**, etkin penceredeki uygulamayı tünele alır ya da geri çıkarır.
+- **Simge:** boştayken gri, tünelde uygulama varken yeşil, bağlantı sorununda turuncu.
 - **Sağ tık menüsü:**
   - durum satırı ve trafik;
-  - tüneldeki programlar (çıkarmak için tıkla);
-  - *Çalışan bir programı tünele al*;
+  - tüneldeki uygulamalar (çıkarmak için tıkla);
+  - *Çalışan bir uygulamayı tünele al*;
   - WARP veya eşleştirme (sunucunun kodunu kopyala, sonra *Sunucumla eşleştir*);
   - *Güncellemeleri denetle* seçildiğinde GitHub kontrol edilir ve yeni sürüm varsa indirme sayfasını açman önerilir. Otomatik kurulum yapılmaz.
   - *Sorun giderme raporu*;
-  - *Çık*. Çıkınca tüm programlar doğrudan bağlantıya döner.
-- Bilinen bir kurulum klasöründen program seçtiğinde **klasördeki ve alt klasörlerindeki
-  tüm programlar** tünele girer. Filtre etkinken güncelleyiciler ve adı değişen yardımcılar
+  - *Çık*. Çıkınca tüm uygulamalar doğrudan bağlantıya döner.
+- Bilinen bir kurulum klasöründen uygulama seçtiğinde **klasördeki ve alt klasörlerindeki
+  tüm çalıştırılabilir dosyalar** tünele girer. Filtre etkinken güncelleyiciler ve adı değişen yardımcılar
   ilk istekten itibaren kapsanır. Discord’un sürüm klasörleri tek kuralı paylaşır. Mağaza
   uygulamalarında paket adı sürümler boyunca geçerlidir (aynı adı kullanan tüm yayıncılar).
 - Tanınmayan veya ortak konumlarda dosya yolu kullanılır. ProxiFyre yol içinde arama yapar.
@@ -169,7 +166,7 @@ gizlenmiş bir rapor almak için **Gelişmiş seçenekler**’i aç.
 
 ```bash
 sideroute toggle firefox      # süreç adı veya PID ile; geri almak için tekrar
-sideroute run discord         # bir programı doğrudan tünelin içinde başlat
+sideroute run discord         # bir uygulamayı doğrudan tünelin içinde başlat
 sideroute status              # tünel durumu ve içindeki uygulamalar
 sideroute status --verbose    # süreçler, adresler ve yönlendirme kuralları
 sideroute off                 # tüm uygulamaları geri al ve tüneli kapat
@@ -192,7 +189,7 @@ silmez. Kendi sunucunu kullanıyorsan cihazın yetkisini sunucudan da kaldır.
 Desteklenen masaüstlerinde oturum açınca tepsi simgesi görünür. Standart GNOME’da uygulama
 penceresini kullan. Plasma 6’da **Meta+Alt+V** ve başlık çubuğu menüsü de var. Pencereyi
 kapatınca yönlendirme sürer. *Gelişmiş seçenekler → Çık* seçeneği, Sideroute’u veya oturumunu yeniden
-açana kadar doğrudan bağlantıya döner. *Tüm programları doğrudan bağla* (`sideroute off`) listeyi
+açana kadar doğrudan bağlantıya döner. *Seçimleri temizle ve tüm uygulamaları doğrudan bağla* (`sideroute off`) listeyi
 temizler. Kaldırma işlemi seçimleri, otomatik başlatmayı ve yerel eşleştirmeyi de siler.
 
 Sideroute seçimlerini `~/.config/sideroute/apps.json` içinde saklar. Eşleşen masaüstü birimlerini,
@@ -216,6 +213,12 @@ gönderilen QUIC paketleri çalıştı.
 Tünel açıkken başka VPN kullanmaktan veya nftables kurallarını silmekten kaçın.
 
 ### Sunucun
+
+Debian veya Ubuntu sunucunda bu komutu çalıştır. Kurulum sonunda eşleştirme kodunu ve QR kodunu görürsün.
+
+```sh
+curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh | sudo bash
+```
 
 ```bash
 sudo sideroute-server pair            # yeni eşleştirme kodu (--name ETİKET, --ttl DAKİKA)
@@ -265,7 +268,7 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
 ## Sorun giderme
 
 - **Windows:** simge → *Sorun giderme raporu*. Bir metin raporu açılır. İçinde üç test isteği
-  (doğrudan tünelden, Sideroute'un proxy'sinden ve tünelsiz) ve tüneldeki programların bağlantılarından
+  (doğrudan tünelden, Sideroute'un proxy'sinden ve tünelsiz) ve tüneldeki uygulamaların bağlantılarından
   tüneli atlayan olup olmadığının kontrolü var; kayıtlar da ekli. Bir sorun bildirirken ekle; kendi
   IP adresin raporda gizlenir.
 - **Linux:** *Gelişmiş seçenekler* → *Sorun giderme raporu* veya `sideroute report`, doğrudan ve etkin tünel üzerinden
@@ -292,12 +295,12 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
   - Yardımcı aldığı her şeyi doğrular: sunucudan gelen değerler `wg`/`ip`/`nft`'ye ulaşmadan önce
     kontrol edilir, süreç numaraları da çağıran kullanıcıya ait olmalıdır.
   - Windows'ta tepsi uygulaması zamanlanmış bir görevle yönetici olarak çalışır.
-- **Kill switch.**
+- **Bağlantı kesilirse**
   - Linux’ta tüneldeki trafik yalnızca tünelden çıkabilir.
-  - Windows’ta ProxiFyre filtreleme yaparken simge uygulaması veya tünel durursa yönlendirilen
+  - Windows’ta kesintisiz bir bağlantı engeli (kill switch) yoktur. ProxiFyre filtreleme yaparken simge uygulaması veya tünel durursa yönlendirilen
     bağlantılar kesilir. *Çık* doğrudan bağlantıyı geri getirir. Oturum açarken filtre başlamadan önce,
     seçim değişince filtre yeniden başlarken veya ProxiFyre çöktükten sonra düzelene kadar seçilen
-    programlar **doğrudan bağlanabilir**. IPv4 TCP bağlantılarını yenilemek gönderilmiş verileri geri
+    uygulamalar **doğrudan bağlanabilir**. IPv4 TCP bağlantılarını yenilemek gönderilmiş verileri geri
     alamaz. Mevcut IPv6 oturumlarında, tanımlanamayan işlemlerde ve parçalanmış IPv6 paketlerinde
     bu koruma yoktur. [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md)
     normal IPv6 bağlantılarını engeller ve seçilen uygulamalar IPv4’e dönebilir.
@@ -311,7 +314,7 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
 - **Sunucu yalıtımı.** Tünel istemcileri sunucunun özel ağlarına (Docker, Tailscale, bulut meta veri
   servisi) ve birbirlerine erişemez.
 - **Yerel proxy.** Windows'ta Sideroute'un SOCKS5 proxy'si `127.0.0.1:40871`'de şifresiz dinler. Aynı
-  bilgisayardaki başka programlar da onu kullanabilir.
+  bilgisayardaki başka uygulamalar da onu kullanabilir.
 - **WARP.** WARP, Cloudflare'in tüketici servisidir. [Koşulları](https://www.cloudflare.com/application/terms/)
   geçerlidir ve API'si değişebilir.
 
@@ -319,13 +322,13 @@ Bir güvenlik açığı bulduysan lütfen gizli olarak bildir; bkz. [SECURITY.md
 
 ## Durum ve yol haritası
 
-Sideroute yeni bir proje (v0.1).
+Sideroute yeni bir proje (v0.2.0).
 
 **Test edilenler:**
 
 - Sunucu ve Linux istemcisi, ağ ad alanlarında uçtan uca.
 - Linux istemcisi, gerçek Cloudflare WARP'a karşı canlı.
-- Windows istemcisi, gerçek bir makinede WARP ile, tarayıcılar ve Discord ile.
+- Windows istemcisi, WARP ile Microsoft Edge’de. Gerçek bir Discord hesabıyla sesli ve görüntülü görüşme veya ekran paylaşımı test edilmedi.
 
 **Planlananlar:**
 

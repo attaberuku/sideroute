@@ -244,7 +244,7 @@ pub fn report(in_tray: bool) -> String {
             let _ = writeln!(r, "paired:       no ({e})");
         }
     }
-    let _ = writeln!(r, "programs:     {}", state::apps().len());
+    let _ = writeln!(r, "apps:         {}", state::apps().len());
     let dpi = crate::procs::dpi_tools();
     if !dpi.is_empty() {
         let _ = writeln!(
@@ -319,7 +319,7 @@ pub fn report(in_tray: bool) -> String {
         let _ = writeln!(r, "--- ProxiFyre log ({}) ---\n{}", f.display(), log::tail(&f, 30));
     }
     if in_tray {
-        let _ = writeln!(r, "--- bypass check (programs in the tunnel) ---\n{}", bypass_check());
+        let _ = writeln!(r, "--- bypass check (apps in the tunnel) ---\n{}", bypass_check());
         let recent = socks::RECENT
             .lock()
             .map(|r| r.iter().cloned().collect::<Vec<_>>().join("\n"))

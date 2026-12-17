@@ -16,6 +16,10 @@ systemctl --user show-environment >/dev/null
 sudo chown root:root /usr/local /usr/local/bin /usr/local/share
 sudo chmod go-w /usr/local /usr/local/bin /usr/local/share
 source tests/release-fixture.sh
+bin="$web/bin"
+mkdir "$bin"
+tar -xzf dist/sideroute-linux-x86_64.tar.gz -C "$bin" --strip-components=1 sideroute-linux-x86_64/sideroute-helper
+install -m 755 dist/sideroute-server-x86_64-linux-musl "$bin/sideroute-server"
 mkdir -p /tmp/fixture
 install_client() { curl -fsSL "$latest/install-client.sh" | bash -s -- --no-pair; }
 # Corruption must stop before installing anything.
@@ -30,6 +34,7 @@ test ! -e /usr/local/bin/sideroute-helper
 mv /tmp/checksums dist/SHA256SUMS
 install_client
 install_client
+if [[ -n ${RELEASE_TAG:-} ]]; then [[ $(sideroute version) == "sideroute ${RELEASE_TAG#v}" ]]; fi
 test -f "$HOME/.config/autostart/sideroute.desktop"
 test -f "$HOME/.local/share/applications/sideroute.desktop"
 sudo visudo -cf "/etc/sudoers.d/sideroute-uid-$(id -u)" >/dev/null
@@ -60,6 +65,9 @@ window.render(dict(health="connected", warp=True, active={"/firefox": ["Firefox"
 window.show()
 app.processEvents()
 assert not window.grab().isNull()
+labels = (window.active_title.text(), window.available.accessibleName(), window.search.placeholderText())
+assert labels == ui.t(("Using Sideroute", "Other running apps", "Find an app…"),
+                      ("Sideroute kullananlar", "Çalışan diğer uygulamalar", "Uygulama ara…"))
 assert not window.findChildren(ui.QPlainTextEdit)
 assert {ui.DETAILS, ui.ADVANCED} <= {b.text() for b in window.findChildren(ui.QPushButton)}
 assert window.available.count() == 2
@@ -70,6 +78,7 @@ assert window.available.item(0).isHidden() and not window.available.item(1).isHi
 window.available.itemClicked.emit(window.available.item(1))
 window.active.itemClicked.emit(window.active.item(0))
 menu = next(a.menu() for a in window.menu.actions() if a.text() == ui.ROUTE)
+assert menu.actions()[0].text() == window.search.placeholderText()
 menu.actions()[1].trigger()
 for text in (ui.WARP, ui.REPORT, ui.OFF, ui.QUIT):
     next(a for a in window.menu.actions() if a.text() == text).trigger()
@@ -139,10 +148,11 @@ server_install() {
 server_install
 server_install
 if curl -fsSL "$latest/install-server.sh" | sudo bash -s -- --port 0 --no-pair; then exit 1; fi
+if [[ -n ${RELEASE_TAG:-} ]]; then [[ $(sideroute-server version) == "sideroute-server ${RELEASE_TAG#v}" ]]; fi
 systemctl is-active -q sideroute-wg.service
 systemctl is-active -q sideroute.service
 sudo sideroute-server pair --no-qr | awk '/^    sr1:/{print $1}' |
-    sudo env -u SUDO_UID SIDEROUTE_CONFIG_DIR=/run/sr-client target/debug/sideroute-helper pair
+    sudo env -u SUDO_UID SIDEROUTE_CONFIG_DIR=/run/sr-client "$bin/sideroute-helper" pair
 sudo sideroute-server status | grep -q '1 paired'
 sudo touch /var/lib/sideroute/keep-me
 sudo bash server/install.sh --uninstall --purge
@@ -152,10 +162,10 @@ sudo rm /var/lib/sideroute/keep-me
 sudo rmdir /var/lib/sideroute
 sudo test ! -e /etc/sideroute/server.key
 test ! -e /usr/local/bin/sideroute-server
-sudo env -u SUDO_UID SIDEROUTE_CONFIG_DIR=/run/sr-client target/debug/sideroute-helper unpair
+sudo env -u SUDO_UID SIDEROUTE_CONFIG_DIR=/run/sr-client "$bin/sideroute-helper" unpair
 
 # Ubuntu restricts unprivileged user namespaces by default.
 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 sudo modprobe wireguard
 sudo modprobe nft_socket
-tests/e2e-netns.sh
+tests/e2e-netns.sh "$bin"

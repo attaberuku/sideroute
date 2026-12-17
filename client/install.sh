@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-[ "$(id -u)" != 0 ] || die "run as your normal desktop user (Sideroute uses sudo)"
+[ "$(id -u)" != 0 ] || die "Run this command without sudo from your desktop account. The installer will ask for your password when needed."
 immutable() { die "immutable systems are unsupported. Use a writable, systemd-based distribution."; }
 [ ! -e /run/ostree-booted ] && [ ! -e /etc/transactional-update.conf ] || immutable
 while read -r device mountpoint filesystem options rest; do
@@ -54,7 +54,7 @@ while read -r device mountpoint filesystem options rest; do
     esac
 done </proc/mounts
 [ -d /run/systemd/system ] || die "Sideroute needs systemd running as PID 1 and a desktop user session."
-[ -f /sys/fs/cgroup/cgroup.controllers ] || die "Sideroute needs cgroup v2 for per-program routing."
+[ -f /sys/fs/cgroup/cgroup.controllers ] || die "Sideroute needs cgroup v2 for per-app routing."
 command -v sudo >/dev/null || die "sudo is required to install the network helper"
 systemctl --user show-environment >/dev/null 2>&1 || die "no systemd user session found. Run this from your desktop."
 USER_NAME="$(id -un)"
@@ -88,7 +88,7 @@ if [ "$UNINSTALL" = 0 ]; then
         fi
         CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
         [ -x "$CARGO" ] || die "cargo not found; install Rust from https://rustup.rs or use a release"
-        say "building sideroute"
+        say "Building Sideroute"
         (cd "$SRC_DIR" && "$CARGO" build --release --locked -p sideroute-client)
         BIN_DIR="$SRC_DIR/target/release"
         DATA="$SRC_DIR/client"
@@ -161,10 +161,10 @@ kwin_reload() {
 }
 
 if [ "$UNINSTALL" = 1 ]; then
-    say "removing sideroute"
+    say "Removing Sideroute"
     stop_desktop
     if [ -x "$PREFIX/sideroute" ] && sudo test -f /etc/sideroute/client.json; then
-        "$PREFIX/sideroute" off || die "could not restore direct connections; close tunneled apps and retry"
+        "$PREFIX/sideroute" off || die "Could not restore direct connections. Close the apps using Sideroute and try again."
     fi
     if [ "$PURGE" = 1 ] && [ -x "$H" ] && sudo test -d /etc/sideroute; then
         sudo "$H" unpair
@@ -181,6 +181,7 @@ if [ "$UNINSTALL" = 1 ]; then
     if command -v kpackagetool6 >/dev/null; then
         kpackagetool6 --type=KWin/Script -r sideroute >/dev/null 2>&1 || true
         command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kwinrc --group Plugins --key siderouteEnabled --delete
+        command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kwinrc --group Script-sideroute --key Language --delete
         kwin_reload
         kwin_script unloadScript s sideroute >/dev/null || true
         # Removing a package does not release its persistent global shortcut.
@@ -190,7 +191,7 @@ if [ "$UNINSTALL" = 1 ]; then
     sudo rm -f "$SHARE"/{desktop.py,sideroute.svg,install.sh}
     sudo rmdir "$SHARE" 2>/dev/null || true
     sudo rm -f "$PREFIX/sideroute" "$PREFIX/sideroute-helper" "$SUDOERS" "$LEGACY"
-    say "removed"
+    say "Sideroute removed"
     [ "$PURGE" = 1 ] || echo "The pairing is kept in /etc/sideroute (remove it with --uninstall --purge)."
     exit 0
 fi
@@ -201,7 +202,7 @@ for t in wg nft ip ss notify-send pkexec curl tar; do command -v "$t" >/dev/null
 qt_ready() { /usr/bin/python3 -I -c 'from PyQt6 import QtWidgets, QtDBus, QtSvg' 2>/dev/null; }
 qt_ready || missing+=(PyQt6)
 if [ ${#missing[@]} -gt 0 ]; then
-    say "installing dependencies: ${missing[*]}"
+    say "Installing required packages: ${missing[*]}"
     . /etc/os-release
     case " ${ID:-} ${ID_LIKE:-} " in
         *" arch "*) sudo pacman -S --needed --noconfirm wireguard-tools nftables iproute2 libnotify polkit python-pyqt6 qt6-svg qt6-wayland curl tar ;;
@@ -217,7 +218,7 @@ for t in wg nft ip ss pkexec curl tar; do command -v "$t" >/dev/null || die "$t 
 qt_ready || die "Python 3 needs PyQt6 with DBus and SVG support"
 
 stop_desktop
-say "installing to $PREFIX"
+say "Installing Sideroute in $PREFIX"
 sudo mkdir -p "$PREFIX" "$SHARE" /etc/sudoers.d
 sudo install -o root -g root -m 644 "$DATA/desktop/desktop.py" "$DATA/desktop/sideroute.svg" "$DATA/install.sh" "$SHARE/"
 install -Dm644 "$DATA/desktop/sideroute.desktop" "$LAUNCHER"
@@ -251,7 +252,11 @@ if command -v kpackagetool6 >/dev/null && command -v kwriteconfig6 >/dev/null; t
     else
         kpackagetool6 --type=KWin/Script -i "$DATA/kwin" >/dev/null
     fi
+    # Match the desktop app's Qt locale. KWin scripts can read their own config.
+    language=$(LC_ALL="$DESKTOP_LOCALE" /usr/bin/python3 -I -c 'from PyQt6.QtCore import QLocale; print(QLocale.system().name())')
+    kwriteconfig6 --file kwinrc --group Script-sideroute --key Language "$language"
     kwriteconfig6 --file kwinrc --group Plugins --key siderouteEnabled true
+    kwin_script unloadScript s sideroute >/dev/null || true
     kwin_reload
     KDE=1
 else
@@ -262,17 +267,17 @@ fi
 if [ "$PAIR" = 1 ]; then
     st="$(sudo -n "$H" status)"
     if grep -q '^paired: yes' <<<"$st"; then
-        say "keeping your existing pairing"
+        say "Keeping your current connection settings"
     else
         if [ -z "$CODE" ]; then
-            say "setting up free Cloudflare WARP (https://www.cloudflare.com/application/terms/)"
+            say "Setting up free Cloudflare WARP (https://www.cloudflare.com/application/terms/)"
             CODE=warp
         fi
         printf '%s' "$CODE" | sudo "$H" pair || die "Installed, but setup failed. Open Sideroute to retry WARP or pair with your own server."
     fi
 fi
-say "Open Sideroute from your applications menu and choose a running program. Your choices are saved automatically."
-if [ "$KDE" = 1 ]; then echo "KDE Plasma: Meta+Alt+V toggles the active window."; fi
+say "Open the app you want to use, then open Sideroute from your applications menu. Check the box next to the app. Sideroute saves your choice."
+if [ "$KDE" = 1 ]; then echo "KDE Plasma: Press Meta+Alt+V to turn Sideroute on or off for the active app."; fi
 echo "Run this installer again to upgrade. To remove Sideroute and its pairing, run sideroute uninstall."
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     LC_ALL="$DESKTOP_LOCALE" nohup /usr/bin/python3 -I "$SHARE/desktop.py" </dev/null >/dev/null 2>&1 &

@@ -99,7 +99,7 @@ pub fn toggle(exe: &str) -> Result<bool, String> {
     });
     let found = keys.next();
     if keys.next().is_some() {
-        return Err(t("Choose a specific program window.", "Bir program penceresi seç.").into());
+        return Err(t("Choose a specific app window.", "Bir uygulama penceresi seç.").into());
     }
     let mut changed = Vec::new();
     let now = if let Some(key) = found {
@@ -115,16 +115,16 @@ pub fn toggle(exe: &str) -> Result<bool, String> {
             procs::unique_image(&input)
         } else {
             return Err(t(
-                "Choose an application window or an executable.",
-                "Bir uygulama penceresi veya program dosyası seç.",
+                "Choose an app window or an executable.",
+                "Bir uygulama penceresi veya çalıştırılabilir dosya seç.",
             )
             .into());
         };
         let key = image.as_deref().map(rule).unwrap_or(input);
         if routes.apps.iter().any(|r| covers(&key, r)) {
             return Err(t(
-                "Turn off the overlapping program first.",
-                "Önce aynı klasördeki programı kapat.",
+                "Turn off the overlapping app first.",
+                "Önce aynı klasördeki uygulama için yönlendirmeyi kapat.",
             ).into());
         }
         if let Some(path) = image {
