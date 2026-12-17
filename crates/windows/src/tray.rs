@@ -116,7 +116,7 @@ fn look() -> (HICON, String) {
     let line2 = if apps.is_empty() {
         t("No programs in the tunnel", "Tünelde program yok").to_string()
     } else {
-        t1("In the tunnel: {}", "Tünelde: {}", &apps.join(", "))
+        t1("In the tunnel: {}", "Tünelde: {}", &apps.len().to_string())
     };
     // icon resources (windows/app.rc): 2 idle, 3 programs tunneled, 4 problem
     let i = match health {
@@ -332,23 +332,9 @@ fn spawn(f: impl FnOnce() + Send + 'static) {
 
 pub(crate) fn toggle(exe: String) {
     match app::toggle(&exe) {
-        Ok(true) => {
-            log::log(&format!("{exe}: into the tunnel"));
-            let msg = match shared().health.lock().unwrap_or_else(|p| p.into_inner()).0 {
-                Health::Connected => t1("{} now connects through the tunnel.", "{} artık tünelden bağlanıyor.", &exe),
-                _ => t1("{} is routed to the tunnel, but the tunnel is not connected: it stays offline until it is.",
-                        "{} tünele alındı ama tünel bağlı değil: bağlanana kadar çevrimdışı kalır.", &exe),
-            };
-            notify(t("Tunnel on", "Tünel açık"), &msg, false);
-        }
-        Ok(false) => {
-            log::log(&format!("{exe}: direct"));
-            notify(t("Tunnel off", "Tünel kapalı"), &t1("{} now connects directly.", "{} artık doğrudan bağlanıyor.", &exe), false);
-        }
-        Err(e) => {
-            log::log(&format!("{exe}: {e}"));
-            notify("Sideroute", &e, true);
-        }
+        Ok(true) => log::log("Program selected"),
+        Ok(false) => log::log("Program deselected"),
+        Err(e) => notify("Sideroute", &e, true),
     }
     refresh();
 }
@@ -578,11 +564,11 @@ pub fn wait_present() -> Result<(), String> {
 pub(crate) fn status() -> String {
     let health = shared().health.lock().unwrap_or_else(|p| p.into_inner()).0;
     match health {
-        Health::Connected => t1("Connected · {}", "Bağlı · {}", &via()),
+        Health::Connected => t("Connected", "Bağlı").into(),
         Health::Connecting => t("Connecting…", "Bağlanıyor…").into(),
         Health::NoAnswer => t("No response · Retrying…", "Yanıt yok · Tekrar deneniyor…").into(),
-        Health::NotPaired => t("Choose a connection under More", "Diğer menüsünden bir bağlantı seç").into(),
-        Health::Error => t("Check More → Troubleshooting report", "Diğer → Sorun giderme raporuna bak").into(),
+        Health::NotPaired => t("Choose a connection in Details", "Ayrıntılardan bağlantı seç").into(),
+        Health::Error => t("Check Details for help", "Yardım için Ayrıntılara bak").into(),
     }
 }
 

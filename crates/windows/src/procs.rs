@@ -28,10 +28,6 @@ pub fn allowed(exe: &str) -> bool {
         && !name.chars().any(char::is_control) && !NEVER.contains(&name.as_str())
 }
 
-fn image_name(pid: u32) -> Option<String> {
-    image_path(pid)?.rsplit('\\').next().map(|n| n.to_lowercase())
-}
-
 pub fn image_path(pid: u32) -> Option<String> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -59,9 +55,10 @@ pub fn foreground_app() -> Option<String> {
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
-        let name = image_name(pid)?;
+        let path = image_path(pid)?;
+        let name = crate::scope::file(&path).to_lowercase();
         if name != "applicationframehost.exe" {
-            return Some(name);
+            return Some(path);
         }
         unsafe extern "system" fn child(h: HWND, lp: LPARAM) -> i32 {
             let found = unsafe { &mut *(lp as *mut (u32, u32)) };
@@ -75,14 +72,14 @@ pub fn foreground_app() -> Option<String> {
         }
         let mut found = (pid, 0u32);
         EnumChildWindows(hwnd, Some(child), &mut found as *mut _ as LPARAM);
-        if found.1 != 0 { image_name(found.1) } else { Some(name) }
+        if found.1 != 0 { image_path(found.1) } else { None }
     }
 }
 
 /// Process IDs of every running process with this executable name.
 pub fn pids_of(exe: &str) -> HashSet<u32> {
-    let name = exe.to_lowercase();
-    all_processes().into_iter().filter(|p| p.2 == name).map(|p| p.0).collect()
+    let name = exe.to_owned();
+    all_processes().into_iter().filter(|p| matches_pid(&name, p.0, &p.2)).map(|p| p.0).collect()
 }
 
 fn is_local(ip: Ipv4Addr) -> bool {
@@ -140,7 +137,10 @@ pub fn window_apps() -> Vec<String> {
     }
     let mut pids: Vec<u32> = Vec::new();
     unsafe { EnumWindows(Some(each), &mut pids as *mut _ as LPARAM) };
-    let mut names: Vec<String> = pids.into_iter().filter_map(image_name).filter(|n| allowed(n) && n != "applicationframehost.exe").collect();
+    let mut names: Vec<String> = pids.into_iter().filter_map(image_path).filter(|path| {
+        let n=crate::scope::file(path).to_lowercase();
+        crate::scope::local(path) && allowed(&n) && !matches!(n.as_str(),"applicationframehost.exe"|"update.exe"|"msedgewebview2.exe")
+    }).collect();
     names.sort();
     names.dedup();
     names
@@ -193,7 +193,8 @@ pub fn descendants(exe: &str) -> Vec<(u32, String)> {
     let all = all_processes();
     let mut times = std::collections::HashMap::new();
     let mut time = |pid| *times.entry(pid).or_insert_with(|| created(pid));
-    let mut set: HashSet<u32> = all.iter().filter(|p| p.2.eq_ignore_ascii_case(exe)).map(|p| p.0).collect();
+    let roots: HashSet<u32> = all.iter().filter(|p| matches_pid(exe,p.0,&p.2)).map(|p| p.0).collect();
+    let mut set = roots.clone();
     loop {
         let before = set.len();
         for p in &all {
@@ -207,7 +208,7 @@ pub fn descendants(exe: &str) -> Vec<(u32, String)> {
             break;
         }
     }
-    all.into_iter().filter(|p| set.contains(&p.0) && !p.2.eq_ignore_ascii_case(exe)).map(|p| (p.0, p.2)).collect()
+    all.into_iter().filter(|p| set.contains(&p.0) && !roots.contains(&p.0)).map(|p| (p.0, p.2)).collect()
 }
 
 /// Helpers that belong to Windows rather than to the program that started them.
@@ -222,6 +223,17 @@ pub fn helper_path(path: &str) -> bool {
     let p = std::path::Path::new(path);
     p.is_absolute() && path.as_bytes().get(1..3) == Some(b":\\") &&
         p.file_name().and_then(|n| n.to_str()).is_some_and(|n| !is_system_helper(&n.to_lowercase()))
+}
+
+pub fn matches_pid(rule: &str, pid:u32, name:&str) -> bool {
+    if rule.contains('\\') { image_path(pid).is_some_and(|p| crate::scope::covers(rule,&p)) }
+    else { name.eq_ignore_ascii_case(rule) }
+}
+
+pub fn unique_image(name:&str) -> Option<String> {
+    let mut paths=pids_of(name).into_iter().filter_map(image_path).filter(|p| crate::scope::local(p));
+    let first=paths.next()?;
+    paths.all(|p| p.eq_ignore_ascii_case(&first)).then_some(first)
 }
 
 pub fn helpers(exe: &str) -> Vec<String> {

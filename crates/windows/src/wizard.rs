@@ -38,6 +38,7 @@ const WM_STEP: u32 = WM_APP + 10;
 const WM_DONE: u32 = WM_APP + 11;
 
 // control ids
+const ID_ADVANCED:usize=10;
 const ID_KEEP: usize = 1;
 const ID_WARP: usize = 2;
 const ID_SERVER: usize = 3;
@@ -81,6 +82,7 @@ struct Ui {
     title: HFONT,
     note_brush: HBRUSH,
     // options page
+    simple: Vec<HWND>,
     options: Vec<HWND>,
     keep: HWND,
     warp: HWND,
@@ -109,7 +111,7 @@ impl Default for Ui {
         let n = std::ptr::null_mut();
         Ui {
             dpi: 96, hwnd: n, font: n, bold: n, big: n, title: n, note_brush: n,
-            options: Vec::new(), keep: n, warp: n, server: n, code: n, autostart: n, note: n, install: n, cancel: n,
+            simple:Vec::new(), options: Vec::new(), keep: n, warp: n, server: n, code: n, autostart: n, note: n, install: n, cancel: n,
             progress: Vec::new(), bar: n, status: n,
             result: Vec::new(), result_title: n, result_text: n, finish: n, back: n,
             busy: false, ok: false,
@@ -218,7 +220,16 @@ fn build(ui: &mut Ui) {
     let label = if reinstall { t("Update", "Güncelle") } else { t("Install", "Kur") };
     ui.install = control(ui, "BUTTON", label, body | BS_DEFPUSHBUTTON | WS_TABSTOP | WS_GROUP, 0, ID_INSTALL, W - MARGIN - 230, by, 110, 32, ui.font);
     ui.cancel = control(ui, "BUTTON", t("Cancel", "İptal"), body | BS_PUSHBUTTON | WS_TABSTOP, 0, ID_CANCEL, W - MARGIN - 110, by, 110, 32, ui.font);
-    ui.options.extend([ui.install, ui.cancel]);
+    let summary = if paired {
+        t("Keep your current connection and selected programs.", "Mevcut bağlantın ve seçtiğin programlar korunacak.")
+    } else {
+        t("Use Cloudflare WARP for free. Choose which programs to connect after setup.", "Cloudflare WARP ücretsizdir. Kurulumdan sonra hangi programların bağlanacağını seç.")
+    };
+    ui.simple=vec![
+        control(ui,"STATIC",summary,0,0,0,x,HEADER+28,cw,58,ui.bold),
+        control(ui,"STATIC",note,0,0,0,x,HEADER+96,cw,62,ui.font),
+        control(ui,"BUTTON",t("Advanced options","Gelişmiş seçenekler"),BS_PUSHBUTTON|WS_TABSTOP,0,ID_ADVANCED,x,HEADER+172,200,32,ui.font),
+    ];
 
     // progress page
     let mut y = HEADER + 28;
@@ -266,7 +277,9 @@ fn paint_header(hwnd: HWND, dc: HDC, ui: &Ui) {
 }
 
 fn page(ui: &Ui, which: u8) {
-    show(&ui.options, which == 0);
+    show(&ui.simple, which == 0);
+    show(&ui.options, which == 3);
+    show(&[ui.install,ui.cancel],matches!(which,0|3));
     show(&ui.progress, which == 1);
     show(&ui.result, which == 2);
     if which == 2 {
@@ -355,11 +368,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         SetFocus(u.code);
                     }
                 },
+                (ID_ADVANCED, BN_CLICKED) => page(&u,3),
                 (ID_INSTALL, BN_CLICKED) => start_install(&u),
                 (ID_CANCEL, BN_CLICKED) => unsafe {
                     DestroyWindow(hwnd);
                 },
-                (ID_BACK, BN_CLICKED) => page(&u, 0),
+                (ID_BACK, BN_CLICKED) => page(&u, 3),
                 (ID_FINISH, BN_CLICKED) => {
                     if u.ok {
                         if let Err(e) = crate::tray::wait_present() {

@@ -53,7 +53,7 @@ Tünelin çıkış noktası iki yerden biri olabilir:
 
 | | |
 |---|---|
-| **Windows 10/11** | **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)**'yi indir ve çalıştır. *Cloudflare WARP*'ı seç ya da sunucunun kodunu yapıştır, sonra *Kur*. |
+| **Windows 10/11** | **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)**'yi indir ve çalıştır. Ücretsiz WARP için *Kur*’u, sunucu kodu için *Gelişmiş seçenekler*’i seç. |
 | **Linux** | `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh \| bash` <br>Parolanı gir. WARP otomatik olarak kurulur. |
 | **Kendi sunucun** (isteğe bağlı) | Debian/Ubuntu bir VPS'te: `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh \| sudo bash` <br>Eşleştirme kodunu (ve QR kodunu) yazdırır. |
 
@@ -118,11 +118,12 @@ flowchart LR
 
 - Başlat’tan **Sideroute**’u aç veya bildirim alanındaki simgesine sol tıkla. Pencerede
   bağlantı durumu, kayıtlı programlar ve açık programlarda arama kutusu var. Pencereyi
-  kapatsan da Sideroute çalışır. Bağlantı ayarları, sorun giderme, güncelleme ve çıkış **Diğer** menüsünde.
-- **Ctrl+Alt+V**, etkin penceredeki programı tünele alır ya da geri çıkarır. Bir bildirim bunu
-  onaylar.
-- **Simge:** boştayken gri, tünelde program varken yeşil, tünelde sorun varken turuncu. Üzerine
-  gelince tüneldeki programları listeler.
+  kapatsan da Sideroute çalışır. **Ayrıntılar**, kapsanan yolları ve işlemleri gösterir.
+  Canlı IPv4 TCP internet bağlantılarının yolu hedefe göre tahmin edilir. Aynı adrese ve
+  bağlantı noktasına bağlanan programlar karışabilir. UDP listelenmez. Bağlantı ayarları,
+  sorun giderme raporu, güncelleme ve çıkış **Ayrıntılar → Diğer** menüsünde.
+- **Ctrl+Alt+V**, etkin penceredeki programı tünele alır ya da geri çıkarır.
+- **Simge:** boştayken gri, tünelde program varken yeşil, bağlantı sorununda turuncu.
 - **Sağ tık menüsü:**
   - durum satırı ve trafik;
   - tüneldeki programlar (çıkarmak için tıkla);
@@ -131,11 +132,17 @@ flowchart LR
   - *Güncellemeleri denetle* seçildiğinde GitHub kontrol edilir ve yeni sürüm varsa indirme sayfasını açman önerilir. Otomatik kurulum yapılmaz.
   - *Sorun giderme raporu*;
   - *Çık*. Çıkınca tüm programlar doğrudan bağlantıya döner.
-- Seçim **aynı .exe adına sahip tüm işlemleri** kapsar. Seçimler ve algılanan yardımcı programlar
-  hatırlanır. Yeni açılan bir yardımcı program algılanana kadar doğrudan bağlanabilir. Kısa ömürlü
-  işlemler gözden kaçabilir. ProxiFyre 2.6.4 yardımcıları tam dosya yolunu içeren yollarla
-  eşleştirir. Aynı yoldaki yardımcıyı kullanan tüm programlar etkilenir. Güncellemeden sonra
-  önceden adıyla kaydedilen yardımcıların yeniden algılanması gerekir.
+- Bilinen bir kurulum klasöründen program seçtiğinde **klasördeki ve alt klasörlerindeki
+  tüm programlar** tünele girer. Filtre etkinken güncelleyiciler ve adı değişen yardımcılar
+  ilk istekten itibaren kapsanır. Discord’un sürüm klasörleri tek kuralı paylaşır. Mağaza
+  uygulamalarında paket adı sürümler boyunca geçerlidir (aynı adı kullanan tüm yayıncılar).
+- Tanınmayan veya ortak konumlarda dosya yolu kullanılır. ProxiFyre yol içinde arama yapar.
+  Bu yüzden sonu `Test.exe` olan bir yol `Test.exe2.exe` ile de eşleşebilir. Sadece adla
+  kaydedilmiş eski bir seçim, tek bir çalışan dosya yolu bulunana kadar tüm kopyaları
+  kapsar. Gerekirse ilgili uygulamayı yeniden seç.
+- Klasör dışındaki yardımcılar algılanana kadar doğrudan bağlanabilir veya hiç algılanmayabilir.
+  Kaydedilen yardımcı yolu tüm çağıranları etkiler. Filtre üst işleme göre seçim yapamadığı
+  için klasör dışındaki ortak WebView2 işlemleri otomatik olarak eklenmez.
 - WireGuardNT bir UDP bağlantı noktası kullanır. Kurulum Windows Güvenlik Duvarı’nda kurulu
   Sideroute için dışarıdan başlatılan UDP trafiğini engeller. Kaldırma işlemi bu kuralı siler.
 - Kurulum internet erişimi gerektirir. ProxiFyre eksikse 2.6.4 sürümü GitHub’dan indirilir ve

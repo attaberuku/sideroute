@@ -53,7 +53,7 @@ The tunnel can end at:
 
 | | |
 |---|---|
-| **Windows 10/11** | Download **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)** and run it. Choose *Cloudflare WARP* or paste your server's code, then *Install*. |
+| **Windows 10/11** | Download **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)** and run it. Choose *Install* for free WARP, or *Advanced options* to enter a server code. |
 | **Linux** | `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh \| bash` <br>Enter your password. WARP is set up automatically. |
 | **Own server** (optional) | On a Debian/Ubuntu VPS: `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh \| sudo bash` <br>It prints the pairing code (and a QR code). |
 
@@ -117,11 +117,12 @@ You can switch any time:
 
 - Open **Sideroute** from Start or left-click its tray icon. The window shows connection
   status, saved programs and a searchable list of open programs. Closing it keeps Sideroute
-  running. **More** contains connection settings, diagnostics, updates and Quit.
-- **Ctrl+Alt+V** moves the program of the active window into the tunnel, or back. A notification
-  confirms it.
-- **Tray icon:** grey when idle, green while programs are tunneled, amber when the tunnel has a
-  problem. Its tooltip lists the tunneled programs.
+  running. **Details** shows the covered paths and processes. Live Internet IPv4 TCP
+  routes are estimates by destination. Two programs talking to the same address and port
+  can be confused. UDP is not listed. **Details → More** contains connection settings,
+  the troubleshooting report, updates and Quit.
+- **Ctrl+Alt+V** toggles the active window's program.
+- **Tray icon:** grey when idle, green while programs are tunneled, amber for a connection problem.
 - **Right-click menu:**
   - the status line and traffic;
   - the programs in the tunnel (click one to remove it);
@@ -130,11 +131,17 @@ You can switch any time:
   - *Check for updates* checks GitHub on request and offers to open the download page. It never installs updates.
   - *Troubleshooting report*;
   - *Quit*. Quitting switches every program back to direct.
-- Selection applies to **every process with the same executable name**. Sideroute remembers
-  selections and detected helpers. A newly launched helper can connect directly before discovery,
-  and short-lived helpers may be missed. ProxiFyre 2.6.4 matches detected helpers by full
-  path substring. Helpers shared at the same path affect all callers. After an upgrade,
-  helpers previously stored by name must be detected again.
+- Selecting an app in a recognized installation folder routes **all executables in that
+  folder and its subfolders**. This includes updaters and renamed helpers from the first
+  request while the filter is active. Discord's version folders share one rule. Store apps
+  use the package name prefix across versions (all publishers with that name).
+- Unknown layouts and shared locations use the executable path. ProxiFyre matches paths
+  by substring, so a path ending in `Test.exe` can also match `Test.exe2.exe`. An old
+  name-only selection still matches every copy until Sideroute sees one unique running
+  path. Select the specific app again if needed.
+- Helpers outside the folder can connect directly before discovery or be missed entirely.
+  A remembered helper path affects every caller. Shared WebView2 processes outside the
+  app folder are excluded from automatic discovery because the filter cannot select by parent.
 - WireGuardNT binds a UDP port. Setup blocks unsolicited inbound UDP for the installed
   Sideroute executable in Windows Firewall and removes this rule on uninstall.
 - Setup needs Internet access. If ProxiFyre is missing, setup downloads version 2.6.4 from GitHub

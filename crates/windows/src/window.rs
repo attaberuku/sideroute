@@ -25,6 +25,10 @@ const SAVED: usize = 20;
 const RUNNING: usize = 21;
 const SEARCH: usize = 22;
 const MORE: usize = 23;
+const DETAILS: usize = 27;
+const CONTENT: usize = 28;
+const TITLE1: usize = 29;
+const TITLE2: usize = 30;
 const STATUS: usize = 24;
 const EMPTY: usize = 25;
 const HINT: usize = 26;
@@ -85,9 +89,14 @@ fn refresh(hwnd: HWND) {
         return;
     }
     caption(hwnd, STATUS, &tray::status());
+    if unsafe { IsWindowVisible(child(hwnd, CONTENT)) } != 0 {
+        let content = crate::diag::details().replace('\n', "\r\n");
+        caption(hwnd, CONTENT, &content);
+        return;
+    }
     let mut lists = programs::lists();
     let query = text_of(child(hwnd, SEARCH)).to_lowercase();
-    lists[1].retain(|row| row.exe.contains(&query) || row.label.to_lowercase().contains(&query));
+    lists[1].retain(|row| row.exe.to_lowercase().contains(&query) || row.label.to_lowercase().contains(&query));
     for (i, rows) in lists.into_iter().enumerate() {
         let h = child(hwnd, SAVED + i);
         let empty = rows.is_empty();
@@ -188,20 +197,6 @@ fn draw(d: &DRAWITEMSTRUCT) {
         r.left += s(44);
         r.right -= s(82);
         let flags = DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
-        if !row.helpers.is_empty() {
-            let mut sub = r;
-            r.bottom -= s(17);
-            sub.top += s(19);
-            SetTextColor(dc, accent);
-            DrawTextW(
-                dc,
-                wide(&format!("{} {}", t("Includes", "Yardımcı program ·"), row.helpers)).as_ptr(),
-                -1,
-                &mut sub,
-                flags,
-            );
-            SetTextColor(dc, fg);
-        }
         DrawTextW(dc, wide(&row.label).as_ptr(), -1, &mut r, flags);
         SelectObject(dc, old);
     });
@@ -210,6 +205,11 @@ fn draw(d: &DRAWITEMSTRUCT) {
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CLOSE => {
+            if unsafe { IsWindowVisible(child(hwnd, CONTENT)) } != 0 {
+                unsafe {
+                    SendMessageW(hwnd, WM_COMMAND, DETAILS, 0);
+                }
+            }
             unsafe {
                 ShowWindow(hwnd, SW_HIDE);
                 KillTimer(hwnd, 1);
@@ -223,6 +223,25 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_COMMAND => {
             let id = wp & 0xffff;
             match (id, (wp >> 16) as u32) {
+                (DETAILS, 0) => unsafe {
+                    let open = IsWindowVisible(child(hwnd, CONTENT)) == 0;
+                    for id in [SAVED, RUNNING, EMPTY, HINT, SEARCH, TITLE1, TITLE2] {
+                        ShowWindow(child(hwnd, id), if open { SW_HIDE } else { SW_SHOW });
+                    }
+                    for id in [CONTENT, MORE] {
+                        ShowWindow(child(hwnd, id), if open { SW_SHOW } else { SW_HIDE });
+                    }
+                    caption(
+                        hwnd,
+                        DETAILS,
+                        if open {
+                            t("Back", "Geri")
+                        } else {
+                            t("Details", "Ayrıntılar")
+                        },
+                    );
+                    refresh(hwnd);
+                },
                 (MORE, 0) => tray::show_menu(UI.with_borrow(|ui| ui.tray), true),
                 (SEARCH, EN_CHANGE) => refresh(hwnd),
                 (2, 0) => unsafe {
@@ -366,12 +385,40 @@ fn create(tray: HWND) -> HWND {
         let logo = add("STATIC", "", 0, 20, 20, 36, 36, 3, 0);
         SendMessageW(logo, STM_SETICON, icon as _, 0);
         add("STATIC", "Sideroute", 0, 68, 10, 290, 32, 0, 2);
-        add("STATIC", "", STATUS, 68, 43, 328, 24, 0, 1);
-        add("BUTTON", t("More ▾", "Diğer ▾"), MORE, 396, 20, 78, 32, WS_TABSTOP, 1);
+        add("STATIC", "", STATUS, 68, 47, 305, 24, 0, 1);
+        add(
+            "BUTTON",
+            t("Details", "Ayrıntılar"),
+            DETAILS,
+            375,
+            16,
+            99,
+            32,
+            WS_TABSTOP,
+            1,
+        );
+        ShowWindow(
+            add("BUTTON", t("More ▾", "Diğer ▾"), MORE, 20, 76, 155, 32, WS_TABSTOP, 1),
+            SW_HIDE,
+        );
+        ShowWindow(
+            add(
+                "EDIT",
+                "",
+                CONTENT,
+                20,
+                118,
+                454,
+                height - 136,
+                WS_TABSTOP | WS_VSCROLL | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32,
+                1,
+            ),
+            SW_HIDE,
+        );
         add(
             "STATIC",
             t("Tunnel on · saved programs", "Tünel açık · kayıtlı programlar"),
-            0,
+            TITLE1,
             20,
             78,
             454,
@@ -384,7 +431,7 @@ fn create(tray: HWND) -> HWND {
         add(
             "STATIC",
             t("Route a running program", "Çalışan bir programı tünele al"),
-            0,
+            TITLE2,
             20,
             y + 16,
             454,

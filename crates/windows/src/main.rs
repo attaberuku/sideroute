@@ -22,6 +22,8 @@ fn main() {
 
 #[cfg(windows)]
 mod app;
+#[cfg(any(windows,test))]
+mod scope;
 #[cfg(windows)]
 mod diag;
 #[cfg(windows)]

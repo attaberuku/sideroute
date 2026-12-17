@@ -80,29 +80,34 @@ pub struct Row {
     pub exe: String,
     pub label: String,
     pub icon: HICON,
-    pub helpers: String,
 }
 
 pub fn lists() -> [Vec<Row>; 2] {
     let routes = state::Routes::load().unwrap_or_default();
-    let mut running = procs::window_apps();
-    let all = procs::all_processes();
-    let path_for = |name: &str| all.iter().filter(|p| p.2 == name).find_map(|p| procs::image_path(p.0));
-    running.retain(|name| {
-        if routes.apps.contains(name) || name == "update.exe" {
-            return false;
+    use crate::scope::{covers, file, rule};
+    let mut running = Vec::new();
+    let mut images = routes.images.clone();
+    for path in procs::window_apps() {
+        if let Some(key) = routes.apps.iter().find(|a| covers(a, &path)) {
+            if !images.get(key).is_some_and(|p| std::path::Path::new(p).is_file()) {
+                images.insert(key.clone(), path);
+            }
+            continue;
         }
-        !path_for(name).is_some_and(|path| routes.related.values().flatten().any(|p| p.eq_ignore_ascii_case(&path)))
-    });
+        if routes.related.values().flatten().any(|p| covers(p, &path))
+            || running
+                .iter()
+                .any(|p: &String| rule(p).eq_ignore_ascii_case(&rule(&path)))
+        {
+            continue;
+        }
+        running.push(path);
+    }
     CACHE.with_borrow_mut(|cache| {
         cache.retain(|name, _| running.contains(name) || routes.apps.contains(name));
         for name in running.iter().chain(&routes.apps) {
-            let Some(path) = path_for(name).or_else(|| routes.images.get(name).cloned()) else {
-                continue;
-            };
-            if path.as_bytes().get(1..3) != Some(b":\\")
-                || !path.rsplit('\\').next().is_some_and(|n| n.to_lowercase() == *name)
-            {
+            let path = images.get(name).unwrap_or(name).clone();
+            if !crate::scope::local(&path) || !procs::allowed(file(&path)) {
                 continue;
             }
             if cache.get(name).is_some_and(|info| info.path == path) {
@@ -116,7 +121,7 @@ pub fn lists() -> [Vec<Row>; 2] {
             unsafe {
                 PrivateExtractIconsW(w.as_ptr(), 0, 32, 32, &mut icon, null_mut(), 1, 0);
             }
-            let label = description(&w).unwrap_or_else(|| name.trim_end_matches(".exe").to_string());
+            let label = description(&w).unwrap_or_else(|| file(&path).trim_end_matches(".exe").to_string());
             cache.insert(
                 name.clone(),
                 Info {
@@ -128,24 +133,16 @@ pub fn lists() -> [Vec<Row>; 2] {
         }
         let row = |exe: &String| {
             let info = cache.get(exe);
-            let mut label = info.map_or_else(|| exe.trim_end_matches(".exe").to_string(), |i| i.name.clone());
+            let path = images.get(exe).unwrap_or(exe);
+            let mut label = info.map_or_else(|| file(path).trim_end_matches(".exe").to_string(), |i| i.name.clone());
             if cache.iter().any(|(n, i)| n != exe && i.name == label) {
-                label.push_str(&format!(" ({exe})"));
+                let parent = path.rsplit('\\').nth(1).unwrap_or("");
+                label.push_str(&format!(" ({parent})"));
             }
-            let helpers = routes
-                .related
-                .get(exe)
-                .into_iter()
-                .flatten()
-                .filter_map(|p| p.rsplit('\\').next())
-                .map(|n| n.trim_end_matches(".exe"))
-                .collect::<Vec<_>>()
-                .join(", ");
             Row {
                 exe: exe.clone(),
                 label,
                 icon: info.map_or(null_mut(), |i| i.icon),
-                helpers,
             }
         };
         [routes.apps.iter().map(row).collect(), running.iter().map(row).collect()]

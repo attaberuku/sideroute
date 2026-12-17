@@ -61,7 +61,7 @@ function Assert-LateHelper {
         Assert-Trace $probe off
         $parent = Start-Process "$dir\SrParent.exe" -WorkingDirectory $dir -ArgumentList '/d /c SrHelper.exe -n 90 127.0.0.1' -PassThru
         Wait-Until 'new helper discovered' {
-            (Get-Content -Raw "$data\routes.json" | ConvertFrom-Json).related.'srparent.exe' -contains "$dir\SrHelper.exe"
+            (Get-Content -Raw "$data\routes.json" | ConvertFrom-Json).related."$dir\SrParent.exe" -contains "$dir\SrHelper.exe"
         }
         Wait-Until 'filter applied' {
             (Test-FilterReady) -and
@@ -82,6 +82,51 @@ function Assert-LateHelper {
         if ($parent) { $null = $parent.WaitForExit(5000) }
         Remove-Item -Recurse -Force $dir
         Remove-Item $probe
+    }
+}
+
+# A different image at the same path tests the first packet of each protocol.
+# Never print the STUN response, which contains the public address.
+function Assert-AppUpdate {
+    $root = "$env:ProgramFiles\SrFixture"
+    $outside = "$env:ProgramFiles\SrFixtureBeta"
+    $probe = "$env:TEMP\sr-udp.exe"
+    rustc --edition 2024 "$PSScriptRoot\udp-probe.rs" -o $probe
+    if ($LASTEXITCODE) { throw 'UDP probe build failed' }
+    $peer = ([Net.Dns]::GetHostAddresses('stun.cloudflare.com') |
+        Where-Object AddressFamily -eq InterNetwork | Select-Object -First 1).IPAddressToString + ':3478'
+    $baseline = & $probe $peer
+    if ($LASTEXITCODE -or !$baseline) { throw 'No direct STUN response' }
+    function Test-Image($path, $mode) {
+        Copy-Item $probe $path -Force
+        $mapped = & $path $peer
+        if ($LASTEXITCODE -or !$mapped -or (($mapped -ne $baseline) -ne ($mode -eq 'on'))) {
+            throw "Unexpected UDP route for $(Split-Path -Leaf $path)"
+        }
+        Write-Host "$(Split-Path -Leaf $path) first UDP $mode OK"
+        Copy-Item $direct $path -Force
+        Assert-Trace $path $mode
+    }
+    New-Item -ItemType Directory "$root\app-1.0",$outside | Out-Null
+    try {
+        $main = "$root\app-1.0\Main.exe"
+        Copy-Item $direct $main
+        Invoke-App $app "toggle `"$main`""
+        $service = (Get-CimInstance Win32_Service -Filter "Name='ProxiFyreService'").ProcessId
+        Test-Image $main on
+        Test-Image "$root\app-1.0\Voice.exe" on
+        New-Item -ItemType Directory "$root\app-1.1" | Out-Null
+        Remove-Item "$root\app-1.0" -Recurse -Force
+        $next = "$root\app-1.1\Renamed.exe"
+        Test-Image $next on
+        Test-Image "$root\app-1.1\Video.exe" on
+        Test-Image "$outside\Renamed.exe" off
+        if ((Get-CimInstance Win32_Service -Filter "Name='ProxiFyreService'").ProcessId -ne $service) { throw 'Unexpected filter restart' }
+        Invoke-App $app "toggle `"$next`""
+        Test-Image "$root\app-1.1\Video.exe" off
+        Assert-Trace $selected on
+    } finally {
+        Remove-Item $root,$outside,$probe -Recurse -Force
     }
 }
 
@@ -120,6 +165,7 @@ try {
     Invoke-App $app 'toggle SrPicked.exe'
     Assert-Trace $selected on
     Assert-LateHelper
+    Assert-AppUpdate
     # Stop-Service waits for a stable Stopped state and can report a failure
     # when the monitor already restarted it. Check SCM's response to the stop
     # request and require a *new* successful apply before probing the result.
@@ -146,6 +192,18 @@ try {
     Stop-ScheduledTask Sideroute
     Wait-Until 'tray exit' { !(Get-Process Sideroute -ErrorAction SilentlyContinue) }
     Assert-Trace $selected blocked
+    $stun = 'stun.cloudflare.com:3478'
+    $probe = "$env:TEMP\sr-down.exe"
+    rustc --edition 2024 "$PSScriptRoot\udp-probe.rs" -o $probe
+    if ($LASTEXITCODE) { throw 'UDP probe build failed' }
+    Copy-Item $probe $selected -Force
+    $leak = & $selected $stun 2>$null
+    if (!$LASTEXITCODE -or $leak) { throw 'UDP worked with tunnel down' }
+    $control = & $probe $stun
+    if ($LASTEXITCODE -or !$control) { throw 'Direct UDP control failed' }
+    Write-Host 'UDP blocked with tray down, direct control OK'
+    Copy-Item $direct $selected -Force
+    Remove-Item $probe
     Assert-Trace $direct off
     Clear-Content "$data\Sideroute.log"
     Start-ScheduledTask Sideroute

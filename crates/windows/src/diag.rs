@@ -108,6 +108,32 @@ fn newest_file(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 
 /// Lists the processes of every tunneled program and checks each of their open internet TCP
 /// connections against the ones going through the SOCKS5 server.
+pub fn details() -> String {
+    use crate::i18n::t;
+    let mut out=t("Live internet connections (IPv4 TCP). Estimates by destination. UDP is not listed.\n",
+                  "Canlı internet bağlantıları (IPv4 TCP). Hedefe göre tahmin edilir. UDP gösterilmez.\n").to_owned();
+    let open=socks::OPEN.lock().map(|m|m.clone().unwrap_or_default()).unwrap_or_default();
+    let routes=state::Routes::load().unwrap_or_default();
+    let all=crate::procs::all_processes();
+    for app in &routes.apps {
+        let _=writeln!(out,"\n{app}");
+        let mut pids=crate::procs::pids_of(app);
+        pids.extend(crate::procs::descendants(app).into_iter().map(|p|p.0));
+        for path in routes.related.get(app).into_iter().flatten() {
+            let _=writeln!(out,"  + {path}");
+            pids.extend(crate::procs::pids_of(path));
+        }
+        for (pid,_,name) in all.iter().filter(|p|pids.contains(&p.0)){
+            let _=writeln!(out,"  {name} ({pid})");
+        }
+        for (pid,addr) in crate::procs::tcp_connections(&pids) {
+            let route=if open.contains_key(&addr){t("Tunnel","Tünel")}else{t("Direct","Doğrudan")};
+            let _=writeln!(out,"  {route}  {addr} ({pid})");
+        }
+    }
+    out
+}
+
 fn bypass_check() -> String {
     let open = socks::OPEN.lock().map(|m| m.clone().unwrap_or_default()).unwrap_or_default();
     let mut out = String::new();
@@ -119,6 +145,7 @@ fn bypass_check() -> String {
         let mut names: Vec<String> = kids.iter().map(|k| k.1.clone()).collect();
         names.sort();
         names.dedup();
+        let app=crate::scope::file(app.trim_end_matches('\\'));
         let _ = writeln!(out, "{app}: {} process(es); started by it: {}", main.len(), if names.is_empty() { "-".into() } else { names.join(", ") });
         let conns = crate::procs::tcp_connections(&pids);
         let direct: Vec<_> = conns.iter().filter(|(_, a)| !open.contains_key(a)).collect();
@@ -149,7 +176,7 @@ pub fn report(in_tray: bool) -> String {
             let _ = writeln!(r, "paired:       no ({e})");
         }
     }
-    let _ = writeln!(r, "programs:     {}", state::apps().join(", "));
+    let _ = writeln!(r, "programs:     {}", state::apps().len());
     let dpi = crate::procs::dpi_tools();
     if !dpi.is_empty() {
         let _ = writeln!(r, "WARNING:      {} is running; it rewrites TCP traffic and breaks the tunnel", dpi.join(", "));
