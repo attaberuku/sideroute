@@ -44,11 +44,23 @@ fn apply(old: &state::Routes, routes: &state::Routes, changed: &[String]) -> Res
         let _ = redirect::apply(&old.names(), state::SOCKS_PORT);
         return Err(e);
     }
-    let mut pids = std::collections::HashSet::new();
-    for exe in changed {
-        pids.extend(procs::pids_of(exe));
-    }
-    Ok(procs::close_connections(&pids))
+    Ok(reconnect(changed))
+}
+
+/// A selected program may already have established direct connections before
+/// the tray started at logon, or while the redirector was being recovered.
+/// Snapshot once and close only those programs' established Internet sockets.
+fn reconnect(names: &[String]) -> usize {
+    let pids = procs::all_processes().into_iter()
+        .filter_map(|(pid, _, exe)| names.contains(&exe).then_some(pid))
+        .collect();
+    procs::close_connections(&pids)
+}
+
+fn restore_filter(names: &[String]) -> Result<(), String> {
+    redirect::apply(names, state::SOCKS_PORT)?;
+    reconnect(names);
+    Ok(())
 }
 
 /// Adds the program to the tunnel, or removes it. Returns whether it is tunneled now.
@@ -91,29 +103,25 @@ pub fn off() -> Result<(), String> {
     let apps = state::redirected_names();
     redirect::stop()?;
     state::Routes::default().save()?;
-    for a in &apps {
-        procs::close_connections(&procs::pids_of(a));
-    }
+    reconnect(&apps);
     Ok(())
 }
 
-/// Re-applies the saved list (after the tunnel came up).
+/// Restore filtering before the first handshake.
 pub fn restore() -> Result<(), String> {
     let _lock = state::lock()?;
     let names = state::Routes::load()?.names();
     if names.is_empty() {
         return redirect::stop();
     }
-    redirect::apply(&names, state::SOCKS_PORT)
+    restore_filter(&names)
 }
 
 /// Stops redirecting (when quitting) but keeps the list for the next start.
 pub fn off_keep_list() -> Result<(), String> {
     let _lock = state::lock()?;
     redirect::stop()?;
-    for a in state::redirected_names() {
-        procs::close_connections(&procs::pids_of(&a));
-    }
+    reconnect(&state::redirected_names());
     Ok(())
 }
 
@@ -138,7 +146,7 @@ pub fn reconcile() -> Result<(), String> {
     if !added.is_empty() {
         apply(&old, &routes, &added)?;
     } else if redirect::state_name() != "running" {
-        redirect::apply(&old.names(), state::SOCKS_PORT)?;
+        restore_filter(&old.names())?;
     }
     Ok(())
 }

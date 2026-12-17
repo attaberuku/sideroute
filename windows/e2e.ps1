@@ -34,6 +34,40 @@ function Assert-Trace($file, $expected) {
     }
     Write-Host "$(Split-Path -Leaf $file) $expected OK"
 }
+# Start the child after the rule is active. A second program with the same
+# helper name makes an HTTPS request so this checks the actual filter, too.
+function Assert-LateHelper {
+    $dir = Join-Path $env:TEMP 'Sideroute helper test'
+    $probe = Join-Path $env:TEMP 'SrHelper.exe'
+    New-Item -ItemType Directory $dir | Out-Null
+    Copy-Item "$env:SystemRoot\System32\cmd.exe" "$dir\SrParent.exe"
+    Copy-Item "$env:SystemRoot\System32\ping.exe" "$dir\SrHelper.exe"
+    Copy-Item $direct $probe
+    try {
+        Invoke-App $app 'toggle SrParent.exe'
+        Assert-Trace $probe off
+        $parent = Start-Process "$dir\SrParent.exe" -WorkingDirectory $dir -ArgumentList '/d /c SrHelper.exe -n 90 127.0.0.1' -PassThru
+        Wait-Until 'new helper discovered' {
+            (Get-Content -Raw "$data\routes.json" | ConvertFrom-Json).related.'srparent.exe' -contains 'srhelper.exe'
+        }
+        # Serialize behind the monitor. The settings file is staged before SCM
+        # completes the restart, so observing just the file would be a race.
+        Wait-Until 'filter applied' {
+            (Get-Service ProxiFyreService).Status -eq 'Running' -and
+            (Select-String -SimpleMatch -Quiet 'srhelper.exe' "$pf\app-config.json")
+        }
+        Assert-Trace $probe on
+        Assert-Trace $selected on
+        Invoke-App $app 'toggle SrParent.exe'
+        Assert-Trace $probe off
+    } finally {
+        Get-Process SrHelper -ErrorAction SilentlyContinue | Where-Object Path -eq "$dir\SrHelper.exe" | Stop-Process
+        if ($parent) { $null = $parent.WaitForExit(5000) }
+        Remove-Item -Recurse -Force $dir
+        Remove-Item $probe
+    }
+}
+
 function Assert-Ready {
     Wait-Until 'WireGuard handshake' {
         (Test-Path "$data\Sideroute.log") -and (Select-String -Quiet 'handshake ok' "$data\Sideroute.log")
@@ -65,6 +99,11 @@ try {
     $previous = (Get-FileHash "$pf\app-config.json").Hash
     Invoke-App $app 'toggle SrPicked.exe'
     Assert-Trace $selected on
+    Assert-LateHelper
+    Stop-Service ProxiFyreService
+    Wait-Until 'redirector recovery' { (Get-Service ProxiFyreService).Status -eq 'Running' }
+    Assert-Trace $selected on
+    Assert-Trace $direct off
     # A partial write must not silently reset the rule or turn the app direct.
     $saved = [IO.File]::ReadAllBytes("$data\routes.json")
     try {
