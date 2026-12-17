@@ -110,11 +110,29 @@ fn start_service() -> Result<(), String> {
     }
 }
 
+fn config(apps: &[String], port: u16) -> serde_json::Value {
+    serde_json::json!({
+        "logLevel": "Error",
+        "bypassLan": true,
+        "proxies": [{
+            "appNames": apps,
+            "socks5ProxyEndpoint": format!("127.0.0.1:{port}"),
+            "socks5Transport": "TCP",
+            "supportedProtocols": ["TCP", "UDP"],
+            // IPv6 of these programs is blocked instead of leaking past the IPv4-only tunnel
+            "supportedAddressFamilies": ["IPv4"]
+        }],
+        "excludes": []
+    })
+}
+
+// A third-party rule can point to the same endpoint. Require our complete
+// serialized format, including the legacy v0.1.0 layout, before replacing it.
 fn ours(path: &std::path::Path) -> bool {
     let Ok(bytes) = std::fs::read(path) else { return false };
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return false };
-    value["proxies"].as_array().is_some_and(|rules| rules.len() == 1 &&
-        rules[0]["socks5ProxyEndpoint"] == format!("127.0.0.1:{}", crate::state::SOCKS_PORT))
+    let Ok(names) = serde_json::from_value::<Vec<String>>(value["proxies"][0]["appNames"].clone()) else { return false };
+    serde_json::to_vec_pretty(&config(&names, crate::state::SOCKS_PORT)).is_ok_and(|expected| expected == bytes)
 }
 
 /// Only stop a service we configured. Restore a pre-existing configuration
@@ -158,19 +176,7 @@ pub fn apply(apps: &[String], port: u16) -> Result<(), String> {
             std::fs::write(crate::state::dir().join("resume-proxifyre"), []).map_err(|e| e.to_string())?;
         }
     }
-    let config = serde_json::json!({
-        "logLevel": "Error",
-        "bypassLan": true,
-        "proxies": [{
-            "appNames": apps,
-            "socks5ProxyEndpoint": format!("127.0.0.1:{port}"),
-            "socks5Transport": "TCP",
-            "supportedProtocols": ["TCP", "UDP"],
-            // IPv6 of these programs is blocked instead of leaking past the IPv4-only tunnel
-            "supportedAddressFamilies": ["IPv4"]
-        }],
-        "excludes": []
-    });
+    let config = config(apps, port);
     let bytes = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
     if state_name() == "running" && std::fs::read(&path).is_ok_and(|v| v == bytes) {
         return Ok(());
@@ -181,6 +187,6 @@ pub fn apply(apps: &[String], port: u16) -> Result<(), String> {
     stop_service()?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
     start_service()?;
-    crate::log::log(&format!("ProxiFyre: redirecting {}", apps.join(", ")));
+    crate::log::log(&format!("ProxiFyre: redirecting {} rules", apps.len()));
     Ok(())
 }

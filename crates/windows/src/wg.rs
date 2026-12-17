@@ -157,7 +157,7 @@ impl Api {
     }
 }
 
-fn sockaddr_v4(ip: Ipv4Addr, port: u16) -> SOCKADDR_INET {
+pub(crate) fn sockaddr_v4(ip: Ipv4Addr, port: u16) -> SOCKADDR_INET {
     let mut a: SOCKADDR_INET = unsafe { zeroed() };
     a.Ipv4 = SOCKADDR_IN {
         sin_family: AF_INET,

@@ -22,6 +22,8 @@ fn main() {
 
 #[cfg(windows)]
 mod app;
+#[cfg(any(windows,test))]
+mod scope;
 #[cfg(windows)]
 mod diag;
 #[cfg(windows)]
@@ -30,6 +32,10 @@ mod i18n;
 mod log;
 #[cfg(windows)]
 mod procs;
+#[cfg(windows)]
+mod protection;
+#[cfg(windows)]
+mod programs;
 #[cfg(windows)]
 mod redirect;
 #[cfg(windows)]
@@ -46,6 +52,8 @@ mod update;
 mod wg;
 #[cfg(windows)]
 mod wizard;
+#[cfg(windows)]
+mod window;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
@@ -61,6 +69,9 @@ fn main() -> std::process::ExitCode {
         unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     }
     let admin = unsafe { IsUserAnAdmin() } != 0;
+    if admin && std::fs::symlink_metadata(state::dir()).is_ok() && !protection::trusted(&state::dir()) {
+        return finish(Err(protection::error()), cmd.is_empty() || cmd == "setup" && !args.iter().any(|s| s == "--quiet"));
+    }
     // runs this program again with administrator rights (UAC prompt)
     let elevate = |params: &str| {
         let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
@@ -80,7 +91,7 @@ fn main() -> std::process::ExitCode {
         }
         "" if !admin => {
             // started from the Start menu: the scheduled task runs it elevated without a prompt
-            if setup::start_tray().is_err() {
+            if !tray::present() && setup::start_tray().and_then(|_| tray::wait_present()).is_err() {
                 elevate("");
             }
             return ExitCode::SUCCESS;
@@ -106,7 +117,7 @@ fn main() -> std::process::ExitCode {
         }
     };
     let res: Result<(), String> = match cmd {
-        "" | "tray" => tray::run(),
+        "" | "tray" => tray::run(cmd.is_empty()),
         "setup" | "uninstall" => unreachable!(),
         "pair" => app::pair(args.get(2).map(String::as_str).unwrap_or("warp")).map(|m| {
             println!("{m}");
