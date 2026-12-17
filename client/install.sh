@@ -59,9 +59,9 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(id -u)" != 0 ] || die "Run this command without sudo from your desktop account. The installer will ask for your password when needed." \
-    "Bu komutu masaüstü hesabınızla sudo kullanmadan çalıştırın. Kurulum gerektiğinde parolanızı isteyecek."
+    "Bu komutu masaüstü hesabınla sudo kullanmadan çalıştır. Kurulum gerektiğinde parolanı isteyecek."
 immutable() { die "immutable systems are unsupported. Use a writable, systemd-based distribution." \
-    "Salt okunur sistemler desteklenmiyor. Yazılabilir ve systemd kullanan bir dağıtım seçin."; }
+    "Salt okunur sistemler desteklenmiyor. Yazılabilir ve systemd kullanan bir dağıtım seç."; }
 [ ! -e /run/ostree-booted ] && [ ! -e /etc/transactional-update.conf ] || immutable
 while read -r device mountpoint filesystem options rest; do
     case "$mountpoint" in
@@ -74,7 +74,7 @@ done </proc/mounts
     "Uygulama bazında yönlendirme için cgroup v2 gerekir."
 command -v sudo >/dev/null || die "sudo is required to install the network helper" "Ağ yardımcısını kurmak için sudo gerekir."
 systemctl --user show-environment >/dev/null 2>&1 || die "no systemd user session found. Run this from your desktop." \
-    "systemd kullanıcı oturumu bulunamadı. Bu komutu masaüstünde çalıştırın."
+    "systemd kullanıcı oturumu bulunamadı. Bu komutu masaüstünde çalıştır."
 USER_NAME="$(id -un)"
 USER_ID="$(id -u)"
 SUDOERS="/etc/sudoers.d/sideroute-uid-$USER_ID"
@@ -106,7 +106,7 @@ if [ "$UNINSTALL" = 0 ]; then
         fi
         CARGO="$(command -v cargo || echo "$HOME/.cargo/bin/cargo")"
         [ -x "$CARGO" ] || die "cargo not found; install Rust from https://rustup.rs or use a release" \
-            "cargo bulunamadı. https://rustup.rs adresinden Rust kurun veya yayımlanmış bir sürümü kullanın."
+            "cargo bulunamadı. https://rustup.rs adresinden Rust kur veya yayımlanmış bir sürümü kullan."
         say "$(label 'Building Sideroute…' 'Sideroute derleniyor…')"
         (cd "$SRC_DIR" && "$CARGO" build --release --locked -p sideroute-client)
         BIN_DIR="$SRC_DIR/target/release"
@@ -114,15 +114,15 @@ if [ "$UNINSTALL" = 0 ]; then
     else
         asset="sideroute-linux-$ARCH.tar.gz"
         [ -n "$RELEASE_TAG" ] || die "Use https://github.com/$REPO/releases/latest/download/install-client.sh or --from-source" \
-            "https://github.com/$REPO/releases/latest/download/install-client.sh veya --from-source kullanın."
+            "https://github.com/$REPO/releases/latest/download/install-client.sh veya --from-source kullan."
         base="https://github.com/$REPO/releases/download/$RELEASE_TAG"
         say "$(label 'Downloading and verifying Sideroute…' 'Sideroute indiriliyor ve doğrulanıyor…')"
         curl -fsSL -o "$TMP/$asset" "$base/$asset" || die "download failed ($base/$asset)" \
-            "Dosya indirilemedi. Bağlantınızı kontrol edip tekrar deneyin ($base/$asset)."
+            "Dosya indirilemedi. Bağlantını kontrol edip tekrar dene ($base/$asset)."
         curl -fsSL -o "$TMP/SHA256SUMS" "$base/SHA256SUMS" || die "download failed (SHA256SUMS)" \
-            "SHA256SUMS indirilemedi. Bağlantınızı kontrol edip tekrar deneyin."
+            "SHA256SUMS indirilemedi. Bağlantını kontrol edip tekrar dene."
         (cd "$TMP" && grep " $asset\$" SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch for $asset" \
-            "$asset doğrulanamadı. Kurulumu yeniden çalıştırın."
+            "$asset doğrulanamadı. Kurulumu yeniden çalıştır."
         tar -xzf "$TMP/$asset" -C "$TMP"
         BIN_DIR="$TMP/sideroute-linux-$ARCH"
         DATA="$BIN_DIR/share"
@@ -138,7 +138,7 @@ fi
 
 sudo -n true 2>/dev/null || sudo -v
 sudo test ! -f /etc/sideroute/server.json || die "install the client on a separate computer from the server" \
-    "İstemciyi ve sunucuyu ayrı bilgisayarlara kurun."
+    "İstemciyi ve sunucuyu ayrı bilgisayarlara kur."
 # One machine-wide interface, key and ruleset. A second installation
 # would overwrite the first user's kill switch. Recognize pre-UID rules.
 rules="$(sudo find /etc/sudoers.d -maxdepth 1 -name 'sideroute-*' -print)"
@@ -191,11 +191,11 @@ if [ "$UNINSTALL" = 1 ]; then
     stop_desktop
     if [ -x "$PREFIX/sideroute" ] && sudo test -f /etc/sideroute/client.json; then
         "$PREFIX/sideroute" off >/dev/null || die "Could not restore direct connections. Close the apps using Sideroute and try again." \
-            "Doğrudan bağlantılar geri yüklenemedi. Sideroute kullanan uygulamaları kapatıp tekrar deneyin."
+            "Doğrudan bağlantılar geri yüklenemedi. Sideroute kullanan uygulamaları kapatıp tekrar dene."
     fi
     if [ "$PURGE" = 1 ] && [ -x "$H" ] && sudo test -d /etc/sideroute; then
         sudo "$H" unpair >/dev/null
-        say "$(label 'For your own server, also run sideroute-server revoke <name> there.' 'Kendi sunucunuzu kullanıyorsanız sunucuda sideroute-server revoke <ad> komutunu da çalıştırın.')"
+        say "$(label 'For your own server, also run sideroute-server revoke <name> there.' 'Kendi sunucunu kullanıyorsan sunucuda sideroute-server revoke <ad> komutunu da çalıştır.')"
         sudo rmdir /etc/sideroute 2>/dev/null || true
     fi
     rm -f "$LAUNCHER" "$ICON" "$AUTOSTART/sideroute.desktop"
@@ -220,7 +220,7 @@ if [ "$UNINSTALL" = 1 ]; then
     sudo rmdir "$SHARE" 2>/dev/null || true
     sudo rm -f "$PREFIX/sideroute" "$PREFIX/sideroute-helper" "$SUDOERS" "$LEGACY"
     say "$(label 'Sideroute removed.' 'Sideroute kaldırıldı.')"
-    [ "$PURGE" = 1 ] || say "$(label 'Pairing kept in /etc/sideroute. Use --uninstall --purge to remove it.' 'Eşleştirme /etc/sideroute içinde saklandı. Silmek için --uninstall --purge kullanın.')"
+    [ "$PURGE" = 1 ] || say "$(label 'Pairing kept in /etc/sideroute. Use --uninstall --purge to remove it.' 'Eşleştirme /etc/sideroute içinde saklandı. Silmek için --uninstall --purge kullan.')"
     exit 0
 fi
 
@@ -240,7 +240,7 @@ if [ ${#missing[@]} -gt 0 ]; then
         *" fedora "*) sudo dnf install -y wireguard-tools nftables iproute libnotify polkit python3-pyqt6 qt6-qtsvg qt6-qtwayland tar ;;
         *" opensuse"*|*" suse "*) sudo zypper --non-interactive install wireguard-tools nftables iproute2 libnotify-tools polkit pkexec python3-PyQt6 qt6-wayland curl tar ;;
         *) die "unsupported package manager. Install ${missing[*]} and run this command again." \
-            "Paket yöneticisi desteklenmiyor. ${missing[*]} paketlerini kurup bu komutu tekrar çalıştırın." ;;
+            "Paket yöneticisi desteklenmiyor. ${missing[*]} paketlerini kurup bu komutu tekrar çalıştır." ;;
     esac
 fi
 for t in wg nft ip ss pkexec curl tar; do command -v "$t" >/dev/null || die "$t is still missing" "$t hâlâ eksik."; done
@@ -248,7 +248,7 @@ qt_ready || die "Python 3 needs PyQt6 with DBus and SVG support" "Python 3 için
 
 stop_desktop
 if [ -x "$PREFIX/sideroute" ]; then
-    say "$(label 'Updating Sideroute. Your choices will be kept.' 'Sideroute güncelleniyor. Seçimleriniz korunacak.')"
+    say "$(label 'Updating Sideroute. Your choices will be kept.' 'Sideroute güncelleniyor. Seçimlerin korunacak.')"
 else
     say "$(label 'Installing Sideroute…' 'Sideroute kuruluyor…')"
 fi
@@ -300,27 +300,27 @@ fi
 if [ "$PAIR" = 1 ]; then
     st="$(sudo -n "$H" status)"
     if grep -q '^paired: yes' <<<"$st"; then
-        say "$(label 'Keeping your current connection.' 'Mevcut bağlantınız korunuyor.')"
+        say "$(label 'Keeping your current connection.' 'Mevcut bağlantın korunuyor.')"
     else
         if [ -z "$CODE" ] || [ "$CODE" = warp ]; then
             say "$(label 'Setting up free Cloudflare WARP' 'Ücretsiz Cloudflare WARP ayarlanıyor') · https://www.cloudflare.com/application/terms/"
             CODE=warp
         else
-            say "$(label 'Pairing with your server…' 'Sunucunuzla eşleştiriliyor…')"
+            say "$(label 'Pairing with your server…' 'Sunucunla eşleştiriliyor…')"
         fi
-        printf '%s' "$CODE" | sudo "$H" pair >/dev/null || die 'Setup stopped. Open Sideroute to retry WARP or pair with your server in Advanced options.' 'Kurulum tamamlanamadı. Sideroute’u açıp WARP’ı tekrar deneyin veya Gelişmiş seçenekler’den sunucunuzla eşleştirin.'
+        printf '%s' "$CODE" | sudo "$H" pair >/dev/null || die 'Setup stopped. Open Sideroute to retry WARP or pair with your server in Advanced options.' 'Kurulum tamamlanamadı. Sideroute’u açıp WARP’ı tekrar dene veya Gelişmiş seçenekler’den sunucunla eşleştir.'
     fi
 fi
 if [ "$PAIR" = 1 ]; then
     say "$(label 'Sideroute is ready.' 'Sideroute hazır.')"
-    say "$(label 'Open an app, then turn on its switch in Sideroute. Your choice is saved.' 'Bir uygulama açın, ardından Sideroute’ta o uygulamanın anahtarını açın. Seçiminiz kaydedilir.')"
+    say "$(label 'Open an app, then turn on its switch in Sideroute. Your choice is saved.' 'Bir uygulama aç, ardından Sideroute’ta o uygulamanın anahtarını aç. Seçimin kaydedilir.')"
 else
-    say "$(label 'Open Sideroute to choose a connection.' 'Bağlantı seçmek için Sideroute’u açın.')"
+    say "$(label 'Open Sideroute to choose a connection.' 'Bağlantı seçmek için Sideroute’u aç.')"
 fi
 if [ "$KDE" = 1 ]; then
-    say "$(label 'Press Meta+Alt+V to switch the active app.' 'Etkin uygulamada VPN’i açıp kapatmak için Meta+Alt+V tuşlarına basın.')"
+    say "$(label 'Press Meta+Alt+V to switch the active app.' 'Etkin uygulamada VPN’i açıp kapatmak için Meta+Alt+V tuşlarına bas.')"
 fi
-say "$(label 'Run setup again to update. To remove Sideroute and its pairing, run sideroute uninstall.' 'Güncellemek için kurulumu tekrarlayın. Sideroute’u ve eşleştirmeyi kaldırmak için sideroute uninstall komutunu çalıştırın.')"
+say "$(label 'Run setup again to update. To remove Sideroute and its pairing, run sideroute uninstall.' 'Güncellemek için kurulumu tekrarla. Sideroute’u ve eşleştirmeyi kaldırmak için sideroute uninstall komutunu çalıştır.')"
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     LC_ALL="$DESKTOP_LOCALE" nohup /usr/bin/python3 -I "$SHARE/desktop.py" </dev/null >/dev/null 2>&1 &
 fi

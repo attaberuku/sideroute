@@ -401,7 +401,7 @@ class Desktop(QWidget):
         self.setup.hide()
         layout.addWidget(self.setup)
         self.welcome = QLabel(t("Turn on a switch to use the VPN for just that app.",
-                                 "VPN kullanmasını istediğiniz uygulamanın anahtarını açın."))
+                                 "VPN kullanmasını istediğin uygulamanın anahtarını aç."))
         self.welcome.setWordWrap(True)
         self.welcome.setObjectName("welcome")
         layout.addWidget(self.welcome)
@@ -547,7 +547,7 @@ class Desktop(QWidget):
 
     def problem(self):
         self.banner.message(t("Service unavailable", "Hizmet kullanılamıyor"),
-                            t("Run setup again.", "Kurulumu tekrarlayın."), "unknown")
+                            t("Run setup again.", "Kurulumu tekrarla."), "unknown")
 
     def activate_tray(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
@@ -589,15 +589,15 @@ class Desktop(QWidget):
         health = state["health"]
         title, caption = {
             "unknown": (t("Service unavailable", "Hizmet kullanılamıyor"),
-                        t("Run setup again.", "Kurulumu tekrarlayın.")),
+                        t("Run setup again.", "Kurulumu tekrarla.")),
             "broken": (t("Routing problem", "Bağlantı sorunu"),
                        t("Some apps may connect directly.", "Bazı uygulamalar VPN’i atlayabilir.")),
-            "unpaired": (t("Set up a connection", "Bağlantı kurun"),
-                         t("Choose WARP or your own server.", "WARP veya kendi sunucunuzu seçin.")),
+            "unpaired": (t("Set up a connection", "Bağlantı kur"),
+                         t("Choose WARP or your own server.", "WARP veya kendi sunucunu seç.")),
             "down": (t("Ready", "Hazır"), provider),
             "waiting": (t("Connecting…", "Bağlanıyor…"), provider),
             "connected": (t("Connected", "Bağlı"), provider),
-            "stale": (t("No response", "Yanıt yok"), t("Check your connection.", "Bağlantınızı kontrol edin.")),
+            "stale": (t("No response", "Yanıt yok"), t("Check your connection.", "Bağlantını kontrol et.")),
         }[health]
         self.setup.setVisible(health == "unpaired")
         self.banner.message(title, caption, health)
@@ -731,8 +731,8 @@ class Desktop(QWidget):
             item = self.available.item(i)
             item.setHidden(query not in item.text().casefold().replace("i\u0307", "i"))
             visible |= not item.isHidden()
-        self.hint.setText(t("No matches. Try another name.", "Sonuç yok. Başka bir ad deneyin.")
-                          if query else t("Open an app to see it here.", "Açtığınız uygulamalar burada görünür."))
+        self.hint.setText(t("No matches. Try another name.", "Sonuç yok. Başka bir ad dene.")
+                          if query else t("Open an app to see it here.", "Açtığın uygulamalar burada görünür."))
         if not visible and self.available.hasFocus():
             self.search.setFocus()
         self.hint.setVisible(not visible)
@@ -776,7 +776,7 @@ class Desktop(QWidget):
     def details(self):
         dialog, layout = self.dialog(DETAILS, 730)
         subtitle = QLabel(t("Processes and live connections · routes based on your rules",
-                            "Süreçler ve canlı bağlantılar · kurallarınıza göre bağlantı yolları"))
+                            "Süreçler ve canlı bağlantılar · kurallarına göre bağlantı yolları"))
         subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
         view = self.reader(subtitle.text())
@@ -850,7 +850,7 @@ class Desktop(QWidget):
                 "Direct HTTPS": "Doğrudan HTTPS", "Tunnel HTTPS": "Tünel üzerinden HTTPS",
                 "OK, IP masked": "Başarılı, IP gizli", "Same exit IP": "Çıkış IP’si aynı",
                 "no answer": "yanıt yok", "true": "evet", "false": "hayır",
-                "skipped (select an app first)": "atlandı (önce bir uygulama seçin)",
+                "skipped (select an app first)": "atlandı (önce bir uygulama seç)",
             }.items():
                 report = report.replace(en, tr)
         view.setPlainText(report)
@@ -863,7 +863,7 @@ class Desktop(QWidget):
     def pair(self):
         dialog, layout = self.dialog(PAIR, 460)
         instruction = t("Paste the pairing code from your server.",
-                        "Sunucunuzdaki eşleştirme kodunu yapıştırın.")
+                        "Sunucundaki eşleştirme kodunu yapıştır.")
         label = QLabel(instruction)
         label.setWordWrap(True)
         layout.addWidget(label)
@@ -886,7 +886,7 @@ class Desktop(QWidget):
         def submit():
             secret = code.text().strip()
             if not secret.lower().startswith("sr1:"):
-                label.setText(t("Use the whole code, starting with sr1:.", "sr1: ile başlayan kodun tamamını girin."))
+                label.setText(t("Use the whole code, starting with sr1:.", "sr1: ile başlayan kodun tamamını gir."))
                 code.selectAll()
                 code.setFocus()
                 return
@@ -942,7 +942,7 @@ class Desktop(QWidget):
             box.setWindowTitle(t("Sideroute warning", "Sideroute uyarısı"))
             box.setTextFormat(Qt.TextFormat.PlainText)
             box.setText(t("Action failed. Check your connection. For a troubleshooting report, open Advanced options.",
-                          "İşlem başarısız oldu. Bağlantınızı kontrol edin. Sorun giderme raporu için Gelişmiş seçenekler’i açın."))
+                          "İşlem başarısız oldu. Bağlantını kontrol et. Sorun giderme raporu için Gelişmiş seçenekler’i aç."))
             box.setDetailedText(err)
             box.exec()
         elif self.after:
