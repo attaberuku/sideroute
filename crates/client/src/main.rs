@@ -13,6 +13,8 @@
 //! `app.slice/app-sideroute.slice`; the root helper routes that cgroup through the tunnel. Existing
 //! connections are closed so the app reconnects, now through the tunnel.
 
+mod apps;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
@@ -38,12 +40,17 @@ fn in_tunnel(cgroup: &str) -> bool {
     cgroup.starts_with(&format!("{}/", tunnel_cgroup(uid())))
 }
 
+fn local<'a>(english: &'a str, turkish: &'a str) -> &'a str {
+    let lang = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
+    if lang.starts_with("tr") { turkish } else { english }
+}
+
 fn notify(title: &str, body: &str, icon: &str) {
     let _ = Command::new("notify-send")
-        .args(["-a", "Sideroute", "-i", icon, title, body])
+        .args(["-a", "Sideroute", "-i", icon, "--", title, body])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .status();
 }
 
 /// Runs the root helper through the passwordless sudo rule.
@@ -92,12 +99,13 @@ fn all_pids() -> Vec<u32> {
 /// cgroups of their own.
 fn app_processes(pid: u32) -> Vec<u32> {
     let root = app_root();
-    let in_apps = |p: u32| cgroup_of(p).map(|c| c.starts_with(&root)).unwrap_or(false);
+    let me = uid();
+    let in_apps = |p: u32| fs::metadata(format!("/proc/{p}")).is_ok_and(|m| m.uid() == me) && cgroup_of(p).map(|c| c.starts_with(&root)).unwrap_or(false);
     let parents: HashMap<u32, u32> = all_pids().into_iter().filter_map(|p| Some((p, parent(p)?))).collect();
 
     let mut top = pid;
     while let Some(&pp) = parents.get(&top) {
-        if pp <= 1 || !in_apps(pp) || comm(pp) == "systemd" {
+        if pp <= 1 || !in_apps(pp) || cgroup_of(pp) != cgroup_of(top) || matches!(comm(pp).as_str(), "systemd" | "plasmashell" | "gnome-shell" | "klauncher" | "kdeinit5" | "konsole" | "bash" | "zsh" | "fish") {
             break;
         }
         top = pp;
@@ -120,7 +128,9 @@ fn app_processes(pid: u32) -> Vec<u32> {
         .filter(|c| c.starts_with(&root) && !c.ends_with(HOLDER))
         .collect();
     for c in &cgroups {
-        set.extend(procs(c));
+        if !procs(c).iter().any(|&p| matches!(comm(p).as_str(), "konsole" | "bash" | "fish" | "zsh" | "gnome-terminal-" | "kitty")) {
+            set.extend(procs(c));
+        }
     }
     let mut v: Vec<u32> = set.into_iter().filter(|&p| in_apps(p)).collect();
     v.sort_unstable();
@@ -151,6 +161,8 @@ fn tunneled() -> Vec<u32> {
 
 struct Service {
     bus: Connection,
+    paused: bool,
+    ready: bool,
 }
 
 impl Service {
@@ -181,6 +193,7 @@ impl Service {
             }
             thread::sleep(Duration::from_millis(100));
         }
+        if !path.is_dir() { return Err("tunnel slice did not start".into()); }
         helper(&["up"]).map(|_| ())
     }
 
@@ -196,7 +209,15 @@ impl Service {
             ("Description", Value::from(description.as_str())),
         ];
         let aux: Vec<(&str, Vec<(&str, Value)>)> = vec![];
-        self.systemd("StartTransientUnit", &(unit.as_str(), "fail", props, aux)).await
+        self.systemd("StartTransientUnit", &(unit.as_str(), "fail", props, aux)).await?;
+        // StartTransientUnit returns a job path before the PIDs have moved.
+        for _ in 0..1500 {
+            if pids.iter().all(|&p| cgroup_of(p).map_or(true, |c| c.ends_with(&unit))) {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        Err(zbus::Error::Failure("systemd could not move all processes; check the application sandbox".into()))
     }
 
     fn kill_sockets(pids: &[u32]) {
@@ -208,40 +229,106 @@ impl Service {
         }
     }
 
-    async fn toggle_pid(&self, pid: u32) -> Result<&'static str, String> {
-        let cg = cgroup_of(pid)?;
-        let name = comm(pid);
-        if !cg.starts_with(&app_root()) {
-            notify("Sideroute", &format!("{name} is not an app (system or session process); not moved."), "dialog-warning");
-            return Ok("rejected");
+    async fn apply(&mut self, app: &apps::App, enable: bool) -> Result<(), String> {
+        let pids = app_processes(app.pid);
+        if !pids.contains(&app.pid) || apps::identity(app.pid).is_none_or(|(id, _)| id != app.id) {
+            return Err("program exited".into());
         }
-        let pids = app_processes(pid);
-        if in_tunnel(&cg) {
-            self.move_to(&pids, "app.slice", &name).await.map_err(|e| e.to_string())?;
-            Self::kill_sockets(&pids);
-            notify("Tunnel off", &format!("{name} now connects directly."), "network-wired");
-            return Ok("direct");
-        }
-        self.ensure_up().await?;
-        self.move_to(&pids, SLICE, &name).await.map_err(|e| e.to_string())?;
+        self.move_to(&pids, if enable { SLICE } else { "app.slice" }, &app.name)
+            .await.map_err(|e| e.to_string())?;
         Self::kill_sockets(&pids);
-        notify("Tunnel on", &format!("{name} ({} processes) now connects through the tunnel.", pids.len()), "network-vpn");
-        Ok("tunnel")
+        Ok(())
+    }
+
+    async fn change(&mut self, id: &str, enable: bool) -> Result<(), String> {
+        let mut choices = apps::load()?;
+        let instances: Vec<_> = apps::running().into_iter().filter(|a| a.id == id).collect();
+        if enable {
+            let app = instances.first().ok_or("program exited")?;
+            self.ensure_up().await?;
+            self.ready = true;
+            self.paused = false;
+            choices.insert(id.to_string(), app.name.clone());
+        } else {
+            choices.remove(id);
+        }
+        apps::save(&choices)?;
+        for app in instances {
+            if app.routed != enable { self.apply(&app, enable).await?; }
+        }
+        Ok(())
+    }
+
+    async fn toggle_pid(&mut self, pid: u32) -> Result<&'static str, String> {
+        let scope = cgroup_of(pid)?;
+        let app = apps::running().into_iter().find(|a| cgroup_of(a.pid).is_ok_and(|s| s == scope))
+            .ok_or("unsupported program or session process")?;
+        self.change(&app.id, !app.routed).await?;
+        let (title, body, icon, result) = if app.routed {
+            (local("Tunnel off", "Tünel kapalı"), local("now connects directly.", "artık doğrudan bağlanıyor."), "network-wired", "direct")
+        } else {
+            (local("Tunnel on", "Tünel açık"), local("moved to the tunnel.", "tünele alındı."), "network-vpn", "tunnel")
+        };
+        notify(title, &format!("{} {body}", app.name), icon);
+        Ok(result)
+    }
+
+    async fn restore(&mut self) -> Result<(), String> {
+        if self.paused { return Ok(()); }
+        let choices = apps::load()?;
+        if choices.is_empty() { return Ok(()); }
+        if !self.ready || !Path::new("/sys/fs/cgroup").join(tunnel_cgroup(uid())).is_dir() {
+            self.ensure_up().await?;
+            self.ready = true;
+        }
+        for app in apps::running() {
+            if !app.routed && choices.contains_key(&app.id) {
+                self.apply(&app, true).await?;
+            }
+        }
+        Ok(())
     }
 }
 
+// Serialize selection, restore and teardown with zbus's exclusive interface lock.
 #[interface(name = "io.github.attaberuku.Sideroute")]
 impl Service {
-    /// Moves the app owning `pid` into the tunnel or back. Returns `tunnel`, `direct`, `rejected`
-    /// or `error: ...`. (`i32` because KWin's callDBus sends numbers as int32.)
-    async fn toggle(&self, pid: i32) -> String {
-        match self.toggle_pid(pid as u32).await {
-            Ok(s) => s.to_string(),
-            Err(e) => {
-                notify("Sideroute: error", &e, "dialog-error");
-                format!("error: {e}")
-            }
+    async fn toggle(&mut self, pid: i32) -> String {
+        self.toggle_pid(pid as u32).await.map(str::to_string).unwrap_or_else(|e| {
+            notify("Sideroute", &e, "dialog-error");
+            format!("error: {e}")
+        })
+    }
+
+    async fn select(&mut self, id: &str) -> String {
+        self.change(id, true).await.map(|_| "ok".into()).unwrap_or_else(|e| format!("error: {e}"))
+    }
+
+    async fn forget(&mut self, id: &str) -> String {
+        self.change(id, false).await.map(|_| "ok".into()).unwrap_or_else(|e| format!("error: {e}"))
+    }
+
+    async fn recover(&mut self) -> String {
+        if !self.paused && (!tunneled().is_empty() || apps::load().is_ok_and(|c| !c.is_empty())) {
+            self.ready = false;
+            if let Err(e) = self.ensure_up().await { return format!("error: {e}"); }
+            self.ready = true;
         }
+        "ok".into()
+    }
+
+    async fn reconcile(&mut self) -> String {
+        self.restore().await.map(|_| "ok".into()).unwrap_or_else(|e| format!("error: {e}"))
+    }
+
+    async fn resume(&mut self) -> String {
+        self.paused = false;
+        self.reconcile().await
+    }
+
+    async fn pause(&mut self) -> String {
+        self.paused = true;
+        self.shutdown().await
     }
 
     /// `tunnel` or `direct` for the app owning `pid`.
@@ -262,10 +349,22 @@ impl Service {
     }
 
     /// Moves every app back out and stops the tunnel.
-    async fn disable_all(&self) -> String {
+    async fn disable_all(&mut self) -> String {
+        if let Err(e) = apps::save(&apps::Choices::new()) { return format!("error: {e}"); }
+        self.shutdown().await
+    }
+}
+
+impl Service {
+    async fn shutdown(&mut self) -> String {
+        self.ready = false;
         let pids = tunneled();
-        if !pids.is_empty() {
-            if let Err(e) = self.move_to(&pids, "app.slice", "restored").await {
+        let mut groups = BTreeMap::<String, Vec<u32>>::new();
+        for p in pids {
+            if let Ok(cg) = cgroup_of(p) { groups.entry(cg).or_default().push(p); }
+        }
+        for pids in groups.into_values() {
+            if let Err(e) = self.move_to(&pids, "app.slice", &comm(pids[0])).await {
                 return format!("error: {e}");
             }
             Self::kill_sockets(&pids);
@@ -273,7 +372,7 @@ impl Service {
         let _ = self.systemd("StopUnit", &(HOLDER, "replace")).await;
         match helper(&["down"]) {
             Ok(_) => {
-                notify("Tunnel off", "All apps connect directly again.", "network-wired");
+                notify(local("Tunnel off", "Tünel kapalı"), local("All programs connect directly.", "Tüm programlar doğrudan bağlanıyor."), "network-wired");
                 "ok".into()
             }
             Err(e) => format!("error: {e}"),
@@ -346,12 +445,107 @@ fn pair(code: Option<&String>) -> Result<(), String> {
     if ch.wait().map_err(|e| e.to_string())?.success() { Ok(()) } else { Err("pairing failed".into()) }
 }
 
+fn health(s: &str) -> &'static str {
+    if s.contains("policy: missing") { "broken" }
+    else if s.contains("paired: no") { "unpaired" }
+    else if s.contains("tunnel: down") { "down" }
+    else if s.contains("tunnel: connected") { "connected" }
+    else if s.contains("last handshake") { "stale" }
+    else if s.contains("no handshake") { "waiting" }
+    else { "unknown" }
+}
+
+fn desktop_state() -> Result<(), String> {
+    let s = helper(&["status"]).unwrap_or_default();
+    let mut active = BTreeMap::new();
+    let mut available = BTreeMap::new();
+    for (id, name) in apps::load()? {
+        active.insert(id, (name, 0));
+    }
+    let mut failed = false;
+    for app in apps::running() {
+        if app.routed {
+            active.insert(app.id, (app.name, app.pid));
+        } else if active.contains_key(&app.id) {
+            failed = true;
+        } else {
+            available.insert(app.id, (app.name, app.pid));
+        }
+    }
+    let mut state = health(&s);
+    if failed || (!active.is_empty() && state == "down") { state = "broken"; }
+    println!("{}", serde_json::json!({
+        "health": state, "warp": s.contains("Cloudflare WARP"), "active": active, "available": available
+    }));
+    Ok(())
+}
+
+/// Keep arbitrary response text, addresses, process names and command errors out of reports.
+fn trace(tunnel: bool) -> Option<(std::net::Ipv4Addr, bool)> {
+    let mut cmd = if tunnel {
+        let mut cmd = Command::new("systemd-run");
+        cmd.args(["--user", "--scope", "--quiet", "--collect", &format!("--slice={SLICE}"), "--", "curl"]);
+        cmd
+    } else {
+        Command::new("curl")
+    };
+    let out = cmd.args(["-q", "-4fsS", "--noproxy", "*", "--max-time", "8", "--max-filesize", "8192",
+                        "https://www.cloudflare.com/cdn-cgi/trace"]).output().ok()?;
+    if !out.status.success() { return None; }
+    let s = String::from_utf8(out.stdout).ok()?;
+    let ip = s.lines().find_map(|l| l.strip_prefix("ip="))?.parse().ok()?;
+    Some((ip, s.lines().any(|l| matches!(l, "warp=on" | "warp=plus"))))
+}
+
+fn report() -> Result<(), String> {
+    let s = helper(&["status"]).unwrap_or_default();
+    let provider = if s.contains("Cloudflare WARP") { "WARP" } else if s.contains("paired: yes") { "server" } else { "unknown" };
+    println!("Sideroute {} · Linux · {}\nProvider: {provider}\nTunnel: {}", env!("CARGO_PKG_VERSION"), env::consts::ARCH, health(&s));
+    for line in s.lines().filter(|l| l.starts_with("traffic:") || l.starts_with("policy:")) {
+        println!("{line}");
+    }
+    println!("Tunneled processes: {}", tunneled().len());
+    let resolved = fs::read_to_string("/etc/nsswitch.conf").unwrap_or_default().lines()
+        .any(|l| l.starts_with("hosts:") && l.split_whitespace().any(|w| w == "resolve"));
+    println!("NSS resolve module configured: {resolved} (system lookups may bypass tunnel)");
+    let describe = |r: Option<(std::net::Ipv4Addr, bool)>| match r {
+        Some((_, warp)) => format!("OK, IP masked, WARP={warp}"),
+        None => "no answer".into(),
+    };
+    let direct = trace(false);
+    println!("Direct HTTPS: {}", describe(direct));
+    if s.contains("policy: installed") && Path::new("/sys/fs/cgroup").join(tunnel_cgroup(uid())).exists() {
+        let via = trace(true);
+        println!("Tunnel HTTPS: {}", describe(via));
+        if let (Some((a, _)), Some((b, _))) = (direct, via) {
+            println!("Same exit IP: {}", a == b);
+        }
+    } else {
+        println!("Tunnel HTTPS: skipped (route a program first)");
+    }
+    Ok(())
+}
+
+/// WireGuard roams automatically. Re-resolve hostnames and restore routes if
+/// connectivity is still stale after resume or the interface was removed.
+/// Never turn the tunnel off as part of recovery.
+fn recover() {
+    loop {
+        thread::sleep(Duration::from_secs(60));
+        if tunneled().is_empty() && apps::load().is_ok_and(|c| c.is_empty()) { continue; }
+        let Ok(s) = helper(&["status"]) else { continue };
+        if matches!(health(&s), "broken" | "down" | "stale" | "waiting") {
+            let _ = call("Recover", None);
+        }
+    }
+}
+
 fn usage() -> ExitCode {
     eprintln!(
         "usage: sideroute <command>\n\n\
          \x20 toggle <PID|NAME>   move a running app into the tunnel, or back out\n\
          \x20 run <COMMAND...>    start a program inside the tunnel\n\
-         \x20 status              tunnel state and tunneled apps\n\
+         \x20 status              tunnel state and tunneled apps\n\x20 report              private troubleshooting report\n\x20 uninstall           remove the client and pairing\n\
          \x20 off                 move every app back out and stop the tunnel\n\
          \x20 pair [CODE|warp]    pair with your server, or use Cloudflare WARP (no server)\n\
          \x20 daemon              D-Bus service (started automatically)"
@@ -366,18 +560,20 @@ fn main() -> ExitCode {
             let bus = Connection::session().await.map_err(|e| format!("session D-Bus: {e}"))?;
             let _conn = zbus::connection::Builder::session()
                 .and_then(|b| b.name(BUS_NAME))
-                .and_then(|b| b.serve_at(OBJECT_PATH, Service { bus }))
+                .and_then(|b| b.serve_at(OBJECT_PATH, Service { bus, paused: false, ready: false }))
                 .map_err(|e| e.to_string())?
                 .build()
                 .await
                 .map_err(|e| format!("cannot own {BUS_NAME}: {e}"))?;
+            thread::spawn(recover);
+            thread::spawn(apps::watch);
             std::future::pending::<()>().await;
             Ok(())
         }),
         Some("toggle") => match args.get(2) {
             Some(a) => find_pid(a).and_then(|p| call("Toggle", Some(p as i32))).and_then(|r| {
                 println!("{r}");
-                if r.starts_with("error") { Err("toggle failed".into()) } else { Ok(()) }
+                if r == "rejected" || r.starts_with("error") { Err("toggle failed".into()) } else { Ok(()) }
             }),
             None => return usage(),
         },
@@ -393,7 +589,16 @@ fn main() -> ExitCode {
             Err(e) => Err(e),
         },
         Some("status") => status(),
-        Some("off") => call("DisableAll", None).and_then(|r| if r == "ok" { Ok(()) } else { Err(r) }),
+        Some("desktop-state") => desktop_state(),
+        Some("report") => report(),
+        Some("uninstall") => Err(Command::new("bash").args(["/usr/local/share/sideroute/install.sh", "--uninstall", "--purge"]).exec().to_string()),
+        Some(method @ ("forget" | "select")) if args.len() == 3 => zbus::block_on(async {
+            let c = Connection::session().await?;
+            c.call_method(Some(BUS_NAME), OBJECT_PATH, Some(BUS_NAME), if method == "forget" { "Forget" } else { "Select" }, &(&args[2],)).await?.body().deserialize::<String>()
+        }).map_err(|e| e.to_string()).and_then(|r| if r == "ok" { Ok(()) } else { Err(r) }),
+        Some(method @ ("off" | "pause" | "resume")) => call(match method {
+            "pause" => "Pause", "resume" => "Resume", _ => "DisableAll"
+        }, None).and_then(|r| if r == "ok" { Ok(()) } else { Err(r) }),
         Some("pair") => pair(args.get(2)),
         Some("version" | "--version") => {
             println!("sideroute {}", env!("CARGO_PKG_VERSION"));
@@ -407,5 +612,18 @@ fn main() -> ExitCode {
             eprintln!("error: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_policy_overrides_recent_handshake() {
+        assert_eq!(health("policy: missing\ntunnel: connected (handshake 2s ago)"), "broken");
+        assert_eq!(health("tunnel: up, last handshake 200s ago"), "stale");
+        assert_eq!(health("paired: no"), "unpaired");
+        assert_eq!(health(""), "unknown");
     }
 }

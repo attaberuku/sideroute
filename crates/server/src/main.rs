@@ -101,7 +101,7 @@ fn main() -> ExitCode {
 }
 
 fn init(paths: &Paths, args: &[String]) -> Result<(), String> {
-    let existing = Config::load(paths).ok();
+    let existing = paths.config().exists().then(|| Config::load(paths)).transpose()?;
     let had_peers = state::with_state(paths, |st| Ok(!st.peers.is_empty()))?;
     let mut c = existing.clone().unwrap_or_default();
 
@@ -181,9 +181,8 @@ fn pair(paths: &Paths, args: &[String]) -> Result<(), String> {
         }
     }
     println!("Pairing code (single use, valid for {ttl_min} minutes):\n\n    {code}\n");
-    println!("On the Linux computer, run this and paste the code when asked:\n");
-    println!("    curl -fsSL https://raw.githubusercontent.com/{REPO}/main/client/install.sh | bash\n");
-    println!("Already installed?  sideroute pair '{code}'");
+    println!("Linux: open Sideroute → Pair with my server, then paste the code.");
+    println!("Install without WARP: curl -fsSL https://raw.githubusercontent.com/{REPO}/main/client/install.sh | bash -s -- --no-pair");
     Ok(())
 }
 
@@ -214,15 +213,15 @@ fn revoke(paths: &Paths, who: &str) -> Result<(), String> {
         match hits.len() {
             0 => Err(format!("no device matches '{who}' (see: sideroute-server list)")),
             1 => {
+                if net::link_exists(&c.interface) {
+                    net::run("wg", &["set", &c.interface, "peer", &hits[0].public_key, "remove"])?;
+                }
                 st.peers.retain(|p| p.public_key != hits[0].public_key);
                 Ok(hits[0].clone())
             }
             n => Err(format!("{n} devices are named '{who}'; revoke by address or public key instead")),
         }
     })?;
-    if net::link_exists(&c.interface) {
-        net::run("wg", &["set", &c.interface, "peer", &removed.public_key, "remove"])?;
-    }
     println!("revoked {} ({}); it can no longer connect", removed.name, removed.ip);
     Ok(())
 }
