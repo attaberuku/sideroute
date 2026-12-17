@@ -1,11 +1,31 @@
 name: release
 on:
+  workflow_dispatch:
   push:
+    branches: [release-0.2.0]
     tags: ["v*"]
 permissions:
-  contents: write
+  contents: read
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag must be v$version"
+            exit 1
+          fi
+          test "$(jq -r .KPlugin.Version client/kwin/metadata.json)" = "$version"
+          grep -Fq "version=\"$version.0\"" windows/app.manifest
+          test -s "docs/releases/$version.md"
   build:
+    needs: version
     strategy:
       matrix:
         target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
@@ -26,6 +46,7 @@ jobs:
             dist/sideroute-server-*
             dist/sideroute-linux-*.tar.gz
   windows:
+    needs: version
     runs-on: windows-2022
     env:
       SIDEROUTE_REPO: ${{ github.repository }}
@@ -38,22 +59,57 @@ jobs:
       - run: cargo build --release --locked -p sideroute-windows
       - shell: bash
         run: mkdir -p dist && cp target/release/Sideroute.exe dist/SiderouteSetup.exe
+      - shell: pwsh
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          $info = (Get-Item dist/SiderouteSetup.exe).VersionInfo
+          if ("v$($info.FileVersion)" -ne $env:TAG -or "v$($info.ProductVersion)" -ne $env:TAG -or
+              $info.FileVersionRaw.ToString() -ne "$($env:TAG.Substring(1)).0") {
+            throw "Windows version differs from $env:TAG"
+          }
       - run: ./windows/e2e.ps1 -Setup dist/SiderouteSetup.exe
       - uses: actions/upload-artifact@v4
         with:
           name: dist-windows
           path: dist/SiderouteSetup.exe
+  verify:
+    needs: [version, build, windows]
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - run: scripts/package.sh --installers "$RELEASE_TAG"
+      - run: cd dist && sha256sum SiderouteSetup.exe >> SHA256SUMS
+      - run: bash tests/release-assets.sh
+      - run: bash tests/linux-install.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sideroute-${{ env.RELEASE_TAG }}
+          path: dist/*
+          if-no-files-found: error
   publish:
-    needs: [build, windows]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, verify]
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
+          name: sideroute-${{ needs.version.outputs.tag }}
           path: dist
-          merge-multiple: true
-      - run: scripts/package.sh --installers "$GITHUB_REF_NAME"
-      - run: cd dist && sha256sum SiderouteSetup.exe >> SHA256SUMS
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
+      - run: bash tests/release-assets.sh
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "Sideroute $GITHUB_REF_NAME" \
+            --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" dist/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

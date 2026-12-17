@@ -181,6 +181,7 @@ if [ "$UNINSTALL" = 1 ]; then
     if command -v kpackagetool6 >/dev/null; then
         kpackagetool6 --type=KWin/Script -r sideroute >/dev/null 2>&1 || true
         command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kwinrc --group Plugins --key siderouteEnabled --delete
+        command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kwinrc --group Script-sideroute --key Language --delete
         kwin_reload
         kwin_script unloadScript s sideroute >/dev/null || true
         # Removing a package does not release its persistent global shortcut.
@@ -251,7 +252,11 @@ if command -v kpackagetool6 >/dev/null && command -v kwriteconfig6 >/dev/null; t
     else
         kpackagetool6 --type=KWin/Script -i "$DATA/kwin" >/dev/null
     fi
+    # Match the desktop app's Qt locale. KWin scripts can read their own config.
+    language=$(LC_ALL="$DESKTOP_LOCALE" /usr/bin/python3 -I -c 'from PyQt6.QtCore import QLocale; print(QLocale.system().name())')
+    kwriteconfig6 --file kwinrc --group Script-sideroute --key Language "$language"
     kwriteconfig6 --file kwinrc --group Plugins --key siderouteEnabled true
+    kwin_script unloadScript s sideroute >/dev/null || true
     kwin_reload
     KDE=1
 else

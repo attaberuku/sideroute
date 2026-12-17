@@ -61,8 +61,7 @@ Sonra:
 
 - **Windows:** bir programdayken **`Ctrl+Alt+V`**'ye bas ya da simgenin menüsünden *Çalışan bir
   programı tünele al*'ı seç.
-- **KDE Plasma:** **`Meta+Alt+V`**'ye bas ya da başlık çubuğuna sağ tıkla → *Route through
-  Sideroute*.
+- **KDE Plasma:** **`Meta+Alt+V`**'ye bas ya da başlık çubuğuna sağ tıkla → *Programı tünele al / tünelden çıkar*.
 - **Herhangi bir Linux masaüstü:** Uygulamalar menüsünden **Sideroute**’u aç → *Çalışan bir programı tünele al*. Programı kaydetmek için işaretle. Doğrudan bağlantı için işareti kaldır.
 
 Çalıştığını kontrol etmek için tüneldeki bir tarayıcıda https://www.cloudflare.com/cdn-cgi/trace

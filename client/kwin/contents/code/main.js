@@ -6,13 +6,16 @@ function toggle(window) {
              "io.github.attaberuku.Sideroute", "Toggle", window.pid);
 }
 
+const turkish = readConfig("Language", "").split("_")[0] === "tr";
 registerUserActionsMenu(function (window) {
     return {
-        text: "Route through Sideroute (on / off)",
+        text: turkish ? "Programı tünele al / tünelden çıkar" : "Route through Sideroute (on / off)",
         icon: "network-vpn",
         triggered: function () { toggle(window); }
     };
 });
 
-registerShortcut("SiderouteToggle", "Sideroute: move the active window's app into the tunnel / back",
+registerShortcut("SiderouteToggle",
+                 turkish ? "Sideroute: Etkin penceredeki programı tünele al / tünelden çıkar" :
+                 "Sideroute: move the active window's app into the tunnel / back",
                  "Meta+Alt+V", function () { toggle(workspace.activeWindow); });
