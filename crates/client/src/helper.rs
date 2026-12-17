@@ -18,6 +18,8 @@
 //! whose default route is the WireGuard interface, and an `unreachable` fallback route makes the
 //! traffic fail instead of leaking when the tunnel is gone.
 
+mod sockets;
+use sockets::{DIRECT, VIA};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
@@ -182,17 +184,10 @@ fn tunnel_cgroups() -> Vec<String> {
 fn nft_ruleset(c: &PairResponse, endpoint: (Ipv4Addr, u16), cgroups: &[String]) -> String {
     let (ep_ip, ep_port) = endpoint;
     let dns = &c.dns[0];
-    let mut mark = String::new();
-    let mut dnat = String::new();
-    let mut v6 = String::new();
+    let mut matches = format!("        meta mark {DIRECT:#x} return\n        meta mark {VIA:#x} goto selected\n");
     for p in cgroups {
         let lvl = p.split('/').count();
-        let m = format!("socket cgroupv2 level {lvl} \"{p}\"");
-        // DNS goes through the tunnel even when the system resolver is local or on the LAN
-        mark.push_str(&format!("        {m} meta nfproto ipv4 meta l4proto {{ tcp, udp }} th dport 53 meta mark set {MARK:#x}\n"));
-        mark.push_str(&format!("        {m} ip daddr != @local4 meta mark set {MARK:#x}\n"));
-        dnat.push_str(&format!("        {m} meta nfproto ipv4 meta l4proto {{ tcp, udp }} th dport 53 dnat ip to {dns}\n"));
-        v6.push_str(&format!("        {m} meta nfproto ipv6 ip6 daddr != {{ ::1, fe80::/10, fc00::/7 }} reject\n"));
+        matches.push_str(&format!("        socket cgroupv2 level {lvl} \"{p}\" goto selected\n"));
     }
     format!(
         r#"table inet {NFT_TABLE} {{}}
@@ -202,26 +197,35 @@ table inet {NFT_TABLE} {{
         type ipv4_addr; flags interval
         elements = {{ 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255 }}
     }}
+    chain selected {{
+        meta nfproto ipv6 ip6 daddr != {{ ::1, fe80::/10, fc00::/7 }} reject
+        meta nfproto ipv4 meta l4proto {{ tcp, udp }} th dport 53 meta mark set {MARK:#x}
+        ip daddr != @local4 meta mark set {MARK:#x}
+    }}
     chain mark_output {{
-        type route hook output priority mangle; policy accept;
-        # WireGuard keeps the app's socket on the encrypted packet; never mark the tunnel's own
-        # traffic to the server or it would be routed back into the tunnel (loop).
+        type route hook output priority -310; policy accept;
         meta mark 0x6175 ip daddr {ep_ip} udp dport {ep_port} return
         meta mark 0x6175 return
-{mark}    }}
+{matches}    }}
+    # A pre-existing direct UDP tuple has already skipped masquerade.
+    # Isolate its tunneled translation, including the reply direction.
+    chain zone_output {{
+        type filter hook output priority raw; policy accept;
+        meta mark {MARK:#x} meta l4proto udp ct zone set 7174
+    }}
+    chain zone_input {{
+        type filter hook prerouting priority raw; policy accept;
+        iifname "{IFACE}" meta l4proto udp ct zone set 7174
+    }}
     chain dns_redirect {{
         type nat hook output priority dstnat; policy accept;
-        meta mark 0x6175 return
-{dnat}    }}
+        meta mark {MARK:#x} meta nfproto ipv4 meta l4proto {{ tcp, udp }} th dport 53 dnat ip to {dns}
+    }}
     chain guard {{
         type filter hook postrouting priority 110; policy accept;
         meta mark 0x6175 return
         meta mark {MARK:#x} oifname != "{IFACE}" drop
     }}
-    chain block_ipv6 {{
-        type filter hook output priority filter; policy accept;
-        # the tunnel is IPv4 only; refuse IPv6 so apps fall back to IPv4 instead of leaking
-{v6}    }}
     chain nat_tunnel {{
         type nat hook postrouting priority srcnat; policy accept;
         oifname "{IFACE}" masquerade
@@ -369,10 +373,13 @@ fn status() -> Result<(), String> {
     Ok(())
 }
 
-/// Closes the established, non-local TCP/UDP sockets of these processes so the apps reconnect
-/// (and their new connections follow the new routing). Listening and LAN sockets are left alone.
+/// Override the creation cgroup on existing sockets and reconnect public TCP.
+/// Inspection is read-only and uses the same owner and inode checks.
 fn kill_sockets(pids: &[String]) -> Result<(), String> {
     let caller = sudo_uid();
+    let inspect = pids.first().is_some_and(|s| s == "--inspect");
+    let mut owners = std::collections::BTreeMap::new();
+    let mut unresolved = HashSet::new();
     let mut inodes = HashSet::new();
     for p in pids {
         let Ok(pid) = p.parse::<u32>() else { continue };
@@ -380,18 +387,33 @@ fn kill_sockets(pids: &[String]) -> Result<(), String> {
         if caller.is_some_and(|u| meta.uid() != u) {
             continue; // only the caller's own processes
         }
+        let process = sockets::process(pid);
+        let tunnel = sideroute_client::cgroup_of(pid).is_ok_and(|cg|
+            cg.starts_with(&format!("{}/", sideroute_client::tunnel_cgroup(meta.uid()))));
         let Ok(fds) = fs::read_dir(format!("/proc/{pid}/fd")) else { continue };
         for fd in fds.flatten() {
             if let Ok(t) = fs::read_link(fd.path()) {
                 let t = t.to_string_lossy();
                 if let Some(n) = t.strip_prefix("socket:[").and_then(|s| s.strip_suffix(']')) {
+                    if inspect {
+                        owners.entry(n.to_string()).or_insert_with(HashSet::new).insert(pid);
+                    } else {
+                        let number = fd.file_name().to_str().and_then(|v| v.parse().ok());
+                        if !matches!((&process, number), (Ok(proc), Some(num))
+                            if sockets::retag(proc, num, meta.uid(), tunnel).is_ok())
+                        {
+                            // Ignore unrelated Unix sockets and races with close().
+                            // Report descriptors still visible in the UDP table.
+                            unresolved.insert(n.to_string());
+                        }
+                    }
                     inodes.insert(n.to_string());
                 }
             }
         }
     }
     if inodes.is_empty() {
-        println!("closed 0 connection(s)");
+        if !inspect { println!("closed 0 connection(s)"); }
         return Ok(());
     }
     let out = run("ss", &["-Htunae"])?;
@@ -400,13 +422,30 @@ fn kill_sockets(pids: &[String]) -> Result<(), String> {
         Some((a.trim_matches(['[', ']']).split('%').next()?.to_string(), p.to_string()))
     };
     let mut closed = 0;
+    let mut stale_udp = false;
     for line in out.lines() {
         let Some(ino) = line.split_whitespace().find_map(|t| t.strip_prefix("ino:")) else { continue };
         if !inodes.contains(ino) {
             continue;
         }
         let f: Vec<&str> = line.split_whitespace().collect();
-        if f.len() < 6 || f[5].ends_with(":*") {
+        if f.len() < 6 { continue; }
+        if f[0] == "udp" && unresolved.contains(ino) {
+            stale_udp = true;
+        }
+        if inspect {
+            let mark = f.iter().find_map(|s| u32::from_str_radix(s.strip_prefix("fwmark:0x")?, 16).ok());
+            let marked = match mark {
+                Some(VIA) => true,
+                Some(DIRECT) => false,
+                _ => f.iter().any(|v| v.starts_with("cgroup:") && v.contains("/app-sideroute.slice/")),
+            };
+            for pid in &owners[ino] {
+                println!("{pid} {} {} {} {marked}", f[0], f[4], f[5]);
+            }
+            continue;
+        }
+        if f[0] != "tcp" || f[5].ends_with(":*") {
             continue; // listening / unconnected
         }
         let (Some((la, lp)), Some((ra, rp))) = (split(f[4]), split(f[5])) else { continue };
@@ -420,11 +459,14 @@ fn kill_sockets(pids: &[String]) -> Result<(), String> {
         }
         let b = |s: &str| if s.contains(':') { format!("[{s}]") } else { s.to_string() };
         let (sp, dp) = (format!(":{lp}"), format!(":{rp}"));
-        if run("ss", &["-K", "-tu", "src", &b(&la), "sport", "=", &sp, "dst", &b(&ra), "dport", "=", &dp]).is_ok() {
+        if run("ss", &["-K", "-t", "src", &b(&la), "sport", "=", &sp, "dst", &b(&ra), "dport", "=", &dp]).is_ok() {
             closed += 1;
         }
     }
-    println!("closed {closed} connection(s)");
+    if stale_udp {
+        return Err("could not switch some existing UDP sockets. Fully quit the application and reopen it".into());
+    }
+    if !inspect { println!("closed {closed} connection(s)"); }
     Ok(())
 }
 
@@ -667,7 +709,7 @@ mod tests {
     fn ruleset_excludes_endpoint_before_marking() {
         let r = nft_ruleset(&sample(), ("203.0.113.5".parse().unwrap(), 51820), &["user.slice/x/app.slice/app-sideroute.slice".into()]);
         let ep = r.find("ip daddr 203.0.113.5 udp dport 51820 return").unwrap();
-        let mark = r.find("meta mark set").unwrap();
+        let mark = r.find("goto selected").unwrap();
         assert!(ep < mark);
         assert!(r.contains("level 4 \"user.slice/x/app.slice/app-sideroute.slice\""));
         assert!(r.contains(sideroute_client::SLICE));
