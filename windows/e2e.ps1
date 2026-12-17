@@ -18,6 +18,8 @@ function Invoke-App($file, $arguments) {
     }
     try {
         $p = Start-Process $file -ArgumentList $arguments -PassThru -RedirectStandardError "$env:TEMP\sr-error.txt"
+        # Windows PowerShell needs the handle open to retain ExitCode after exit.
+        $null = $p.Handle
         if (!$p.WaitForExit(180000)) { throw 'Process did not exit' }
         if ($watch) {
             # A later process event confirms that the subscription is live and
@@ -109,8 +111,8 @@ public static class SrPause {
     $service = Get-Service ProxiFyreService
     $parentPath = "$env:TEMP\SrLaunch.exe"
     $helpers = @()
+    $parents = @()
     Copy-Item "$env:SystemRoot\System32\cmd.exe" $parentPath
-    $parent = $null
     $loop = $null
     $stop = "$env:TEMP\SrStop"
     Remove-Item $stop -ErrorAction SilentlyContinue
@@ -137,6 +139,7 @@ public static class SrPause {
             $helpers += $childPath
             $before = (Get-Process ProxiFyre).Id
             $parent = Start-Process $parentPath -ArgumentList "/d /c $child -n 90 127.0.0.1" -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru
+            $parents += $parent
             $caught = $false
             $timer = [Diagnostics.Stopwatch]::StartNew()
             do {
@@ -176,9 +179,11 @@ public static class SrPause {
         }
         foreach ($path in $helpers) {
             Get-Process SrChild* -ErrorAction SilentlyContinue | Where-Object Path -eq $path | Stop-Process
-            Remove-Item $path
         }
-        if ($parent) { $null = $parent.WaitForExit(5000) }
+        foreach ($launcher in $parents) {
+            if (!$launcher.WaitForExit(5000)) { throw 'Helper did not exit' }
+        }
+        foreach ($path in $helpers) { [IO.File]::Delete($path) }
         Invoke-App $app "toggle `"$parentPath`""
         Remove-Item $parentPath
         if ($loop) {
