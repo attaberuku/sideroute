@@ -224,22 +224,24 @@ impl<R: Read> Read for CountingReader<'_, R> {
 /// `out` (pinned to the tunnel); answers go back with the sender's address in the header.
 fn udp_associate(mut ctrl: TcpStream, egress: &Egress) -> io::Result<()> {
     let none = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0);
-    let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
     let out = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     if let Err(e) = pin(&out, egress) {
         failed(format!("udp: cannot use the tunnel: {e}"));
         return reply(&mut ctrl, 1, none);
     }
+    relay_udp(ctrl, out.into())
+}
+
+fn relay_udp(mut ctrl: TcpStream, out: UdpSocket) -> io::Result<()> {
+    let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
     // QUIC sends bursts. A small Winsock default queue drops replies while the
     // receiving thread is descheduled, particularly during resume.
-    let _ = out.set_recv_buffer_size(1024 * 1024);
+    let _ = socket2::SockRef::from(&out).set_recv_buffer_size(1024 * 1024);
     let _ = socket2::SockRef::from(&local).set_recv_buffer_size(1024 * 1024);
-    let out: UdpSocket = out.into();
     let bound = match local.local_addr()? {
         SocketAddr::V4(v) => v,
-        SocketAddr::V6(_) => none,
+        SocketAddr::V6(_) => unreachable!("IPv4 bind"),
     };
-    ctrl.set_read_timeout(None)?;
     reply(&mut ctrl, 0, bound)?;
     UDP_ASSOCIATIONS.fetch_add(1, Ordering::Relaxed);
     let start = Instant::now();
@@ -338,4 +340,39 @@ fn socks_addresses() {
     assert_eq!(read_addr(&mut &[0; 18][..], 4).unwrap(), None);
     assert!(read_addr(&mut &[0; 5][..], 1).is_err());
     assert!(read_addr(&mut &[][..], 9).is_err());
+}
+
+#[test]
+fn quic_sized_udp_round_trip_and_control_close() -> io::Result<()> {
+    let bind = (Ipv4Addr::LOCALHOST, 0);
+    let timeout = Some(Duration::from_secs(5));
+    let listener = TcpListener::bind(bind)?;
+    let mut control = TcpStream::connect(listener.local_addr()?)?;
+    control.set_read_timeout(timeout)?;
+    let (server, _) = listener.accept()?;
+    let outbound = UdpSocket::bind(bind)?;
+    let relay = thread::spawn(move || relay_udp(server, outbound));
+    let mut reply = [0u8; 10];
+    control.read_exact(&mut reply)?;
+    assert_eq!(&reply[..8], &[5, 0, 0, 1, 127, 0, 0, 1]);
+    let port = u16::from_be_bytes([reply[8], reply[9]]);
+    let client = UdpSocket::bind(bind)?;
+    let peer = UdpSocket::bind(bind)?;
+    client.set_read_timeout(timeout)?;
+    peer.set_read_timeout(timeout)?;
+    let mut pkt = vec![0, 0, 1, 1, 127, 0, 0, 1];
+    pkt.extend_from_slice(&peer.local_addr()?.port().to_be_bytes());
+    pkt.resize(1210, 42);
+    client.send_to(&pkt, (Ipv4Addr::LOCALHOST, port))?; // fragment must be ignored
+    pkt[2] = 0;
+    pkt[10] = 99;
+    client.send_to(&pkt, (Ipv4Addr::LOCALHOST, port))?;
+    let mut buf = [0; 1500];
+    let (n, source) = peer.recv_from(&mut buf)?;
+    assert_eq!(&buf[..n], &pkt[10..]);
+    peer.send_to(&buf[..n], source)?;
+    let n = client.recv(&mut buf)?;
+    assert_eq!(&buf[..n], pkt);
+    drop(control);
+    relay.join().unwrap()
 }

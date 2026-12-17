@@ -14,12 +14,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sha2::{Digest, Sha256};
-use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_DWORD, RegCloseKey,
     RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegSetValueExW,
 };
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+use windows_sys::Win32::System::Threading::CreateMutexW;
 
 use crate::i18n::t;
 use crate::{app, procs, redirect, state};
@@ -262,17 +262,8 @@ fn migrate_legacy() {
     if !old_data.exists() && !old_dir.exists() {
         return;
     }
+    let _ = run_hidden(&system32("schtasks.exe"), &["/End", "/TN", "app-tunnel"]);
     let _ = run_hidden(&system32("schtasks.exe"), &["/Delete", "/TN", "app-tunnel", "/F"]);
-    for pid in procs::pids_of("AppTunnel.exe") {
-        unsafe {
-            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
-            if !h.is_null() {
-                TerminateProcess(h, 0);
-                CloseHandle(h);
-            }
-        }
-    }
-    std::thread::sleep(std::time::Duration::from_millis(800));
     let new_data = state::dir();
     if old_data.exists() && !new_data.join("client.json").exists() {
         let _ = std::fs::create_dir_all(&new_data);
@@ -297,6 +288,28 @@ fn migrate_legacy() {
     }
 }
 
+// Serialize setup, upgrade and uninstall across sessions, even before the
+// protected data directory exists. Release on errors so the wizard can retry.
+struct SetupGuard(HANDLE);
+
+impl SetupGuard {
+    fn acquire() -> Result<Self, String> {
+        let name = wide(r"Global\SiderouteSetup");
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        if handle.is_null() { return Err(std::io::Error::last_os_error().to_string()); }
+        let guard = Self(handle);
+        if exists {
+            return Err(t("Setup is already running. Wait for it to finish.", "Kurulum zaten çalışıyor. Bitmesini bekle.").into());
+        }
+        Ok(guard)
+    }
+}
+
+impl Drop for SetupGuard {
+    fn drop(&mut self) { unsafe { CloseHandle(self.0) }; }
+}
+
 /// What the user picked for pairing.
 #[derive(Clone)]
 pub enum Pairing {
@@ -315,6 +328,7 @@ pub struct Options {
 pub const STEPS: u32 = 6;
 
 pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, String> {
+    let _guard = SetupGuard::acquire()?;
     if !cfg!(payload) {
         return Err("this build does not contain the bundled components (build it with scripts/build-windows.sh)".into());
     }
@@ -379,6 +393,7 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
 
 /// Removes Sideroute. `purge` also deletes keys and pairing (and the WARP registration).
 pub fn uninstall(purge: bool) -> Result<(), String> {
+    let _guard = SetupGuard::acquire()?;
     stop_running()?;
     if state::dir().exists() { app::off()?; }
     let _ = run_hidden(&system32("schtasks.exe"), &["/Delete", "/TN", TASK, "/F"]);

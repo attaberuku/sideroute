@@ -33,8 +33,14 @@ pub fn load_config() -> Result<PairResponse, String> {
     serde_json::from_slice(&raw).map_err(|e| format!("client.json: {e}"))
 }
 
-pub fn save_config(c: &PairResponse) -> Result<(), String> {
-    write("client.json", &serde_json::to_vec_pretty(c).map_err(|e| e.to_string())?)
+// Keep the account and endpoint in one atomic replacement. A null account
+// explicitly means an own server, even if an old warp.json remains on disk.
+pub fn save_config(c: &PairResponse, account: Option<&warp::Account>) -> Result<(), String> {
+    let mut value = serde_json::to_value(c).map_err(|e| e.to_string())?;
+    value["warp"] = serde_json::to_value(account).map_err(|e| e.to_string())?;
+    write("client.json", &serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?)?;
+    let _ = fs::remove_file(path("warp.json"));
+    Ok(())
 }
 
 /// The private key, created on first use. It never leaves this computer.
@@ -53,16 +59,10 @@ pub fn private_key() -> Result<String, String> {
 }
 
 pub fn load_warp() -> Option<warp::Account> {
-    fs::read(path("warp.json")).ok().and_then(|r| serde_json::from_slice(&r).ok())
-}
-
-pub fn save_warp(a: Option<&warp::Account>) -> Result<(), String> {
-    match a {
-        Some(a) => write("warp.json", &serde_json::to_vec_pretty(a).map_err(|e| e.to_string())?),
-        None => {
-            let _ = fs::remove_file(path("warp.json"));
-            Ok(())
-        }
+    let client: serde_json::Value = serde_json::from_slice(&fs::read(path("client.json")).ok()?).ok()?;
+    match client.get("warp") {
+        Some(value) => serde_json::from_value(value.clone()).ok(),
+        None => serde_json::from_slice(&fs::read(path("warp.json")).ok()?).ok(),
     }
 }
 
@@ -96,7 +96,7 @@ fn read<T: serde::de::DeserializeOwned + Default>(name: &str) -> Result<T, Strin
 
 impl Routes {
     pub fn load() -> Result<Self, String> {
-        let routes = if path("routes.json").try_exists().map_err(|e| e.to_string())? {
+        let routes: Self = if path("routes.json").try_exists().map_err(|e| e.to_string())? {
             read("routes.json")?
         } else {
             Self { apps: read("apps.json")?, related: read("related.json")? }
@@ -126,3 +126,10 @@ impl Routes {
 // Read-only views. Changes and service restores must use the fallible loader.
 pub fn apps() -> Vec<String> { Routes::load().unwrap_or_default().apps }
 pub fn redirected_names() -> Vec<String> { Routes::load().unwrap_or_default().names() }
+
+#[test]
+fn route_snapshot_rejects_partial_writes_and_excludes_orphans() {
+    assert!(serde_json::from_str::<Routes>(r#"{"apps":["a.exe"]}"#).is_err());
+    let routes: Routes = serde_json::from_str(r#"{"apps":["a.exe","b.exe"],"related":{"a.exe":["b.exe"],"c.exe":["orphan.exe"]}}"#).unwrap();
+    assert_eq!(routes.names(), ["a.exe", "b.exe"]);
+}

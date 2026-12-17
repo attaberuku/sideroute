@@ -11,7 +11,7 @@ use std::time::{Instant, Duration, SystemTime};
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Controls::{LIM_SMALL, LoadIconMetric};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey};
@@ -24,7 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetMessageW, HICON, IDI_APPLICATION, LoadIconW, MF_CHECKED, MF_GRAYED, MF_POPUP,
     MF_SEPARATOR, MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNORMAL,
     SetForegroundWindow, TPM_BOTTOMALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_COMMAND,
-    WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+    PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMECRITICAL, PBT_APMRESUMESUSPEND, WM_POWERBROADCAST, WM_CONTEXTMENU, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
 };
 
 use crate::i18n::{t, t1};
@@ -193,7 +193,8 @@ fn connect() {
     *s.tunnel.lock().unwrap_or_else(|p| p.into_inner()) = None; // drops (removes) the old adapter
     let mut cfg = match state::load_config() {
         Ok(c) => c,
-        Err(_) => {
+        Err(e) => {
+            log::log(&format!("configuration: {e}"));
             set_health(Health::NotPaired, "");
             notify(
                 "Sideroute",
@@ -227,7 +228,7 @@ fn connect() {
                         ok = true;
                         if let Ok(_lock) = state::lock() {
                             if state::load_config().is_ok_and(|c| c.endpoint == current && c.server_public_key == cfg.server_public_key) {
-                                let _ = state::save_config(&cfg);
+                                let _ = state::save_config(&cfg, Some(&w));
                             }
                         }
                         break;
@@ -257,7 +258,9 @@ fn connect() {
         Err(e) => {
             log::log(&format!("tunnel: error: {e}"));
             set_health(Health::Error, &e);
-            notify(t("Sideroute: tunnel error", "Sideroute: tünel hatası"), &e, true);
+            notify(t("Sideroute: tunnel error", "Sideroute: tünel hatası"),
+                   t("Check your network and close other VPNs. Retrying automatically. See Troubleshooting report for details.",
+                     "Ağını kontrol et ve diğer VPN’leri kapat. Otomatik tekrar denenecek. Ayrıntılar için Sorun giderme raporunu aç."), true);
         }
     }
     refresh();
@@ -296,6 +299,7 @@ fn monitor() {
         let s = shared();
         let age = s.tunnel.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(handshake_age);
         let stale = age.is_none_or(|a| a > 200);
+        if QUITTING.load(Ordering::Acquire) { break; }
         if RECONNECT.swap(false, Ordering::AcqRel) || changed ||
             (stale && Instant::now() >= retry && state::load_config().is_ok()) {
             connect();
@@ -305,7 +309,7 @@ fn monitor() {
                 set_health(Health::NoAnswer, "");
             }
         } else {
-            set_health(Health::Connected, "");
+            if routing_error.is_empty() { set_health(Health::Connected, ""); }
         }
         if !routing_error.is_empty() { set_health(Health::Error, &routing_error); }
         std::thread::sleep(Duration::from_secs(3));
@@ -351,7 +355,8 @@ fn clipboard_text(hwnd: HWND) -> Option<String> {
             let p = GlobalLock(h as _) as *const u16;
             if !p.is_null() {
                 let mut len = 0;
-                while *p.add(len) != 0 && len < 4096 {
+                let max = (GlobalSize(h as _) / 2).min(4096);
+                while len < max && *p.add(len) != 0 {
                     len += 1;
                 }
                 out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, len)));
@@ -372,7 +377,9 @@ fn pair(code: String) {
         }
         Err(e) => {
             log::log(&format!("pairing failed: {e}"));
-            notify(t("Sideroute: pairing failed", "Sideroute: eşleştirme başarısız"), &e, true);
+            notify(t("Sideroute: pairing failed", "Sideroute: eşleştirme başarısız"),
+                   t("Check your connection and try again. For your own server, copy a new pairing code.",
+                     "Bağlantını kontrol edip tekrar dene. Kendi sunucun için yeni bir eşleştirme kodu kopyala."), true);
         }
     }
 }
@@ -495,7 +502,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             0
         }
-        windows_sys::Win32::UI::WindowsAndMessaging::WM_POWERBROADCAST if wp == 18 || wp == 7 => {
+        WM_POWERBROADCAST if matches!(wp as u32, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMECRITICAL | PBT_APMRESUMESUSPEND) => {
             RECONNECT.store(true, Ordering::Release);
             1
         }
@@ -533,7 +540,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 pub fn run() -> Result<(), String> {
     let mutex_name = wide("Global\\SiderouteTray");
     // Deliberately hold this handle until process exit, across all sessions.
-    let instance = unsafe { CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr()) };
+    let instance = unsafe { CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr()) };
     if instance.is_null() { return Err(std::io::Error::last_os_error().to_string()); }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return Ok(()); // already running

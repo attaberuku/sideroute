@@ -29,9 +29,8 @@ pub fn pair(code: &str) -> Result<String, String> {
     if !sideroute_proto::is_wg_key(&resp.server_public_key) {
         return Err("the server sent an invalid key".into());
     }
-    state::save_config(&resp)?;
-    state::save_warp(account.as_ref())?;
-    if let Some(old) = old_warp.filter(|old| !account.as_ref().is_some_and(|new| new.id == old.id)) {
+    state::save_config(&resp, account.as_ref())?;
+    if let Some(old) = old_warp.filter(|old| account.as_ref().is_none_or(|new| new.id != old.id)) {
         let _ = sideroute_net::warp_delete(&old);
     }
     Ok(msg)
@@ -57,7 +56,8 @@ pub fn toggle(exe: &str) -> Result<bool, String> {
     let exe = exe.trim().to_lowercase();
     let exe = if exe.ends_with(".exe") { exe } else { format!("{exe}.exe") };
     if !procs::allowed(&exe) {
-        return Err(format!("{exe} is part of Windows or Sideroute and cannot be moved"));
+        return Err(t1("Cannot route {}. Choose an application window or enter its .exe name.",
+                     "{} tünele alınamıyor. Bir uygulama penceresi seç veya .exe adını gir.", &exe));
     }
     let _lock = state::lock()?;
     let old = state::Routes::load()?;

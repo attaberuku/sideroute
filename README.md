@@ -52,7 +52,7 @@ The tunnel can end at:
 
 | | |
 |---|---|
-| **Windows 10/11** | Download **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)** and run it. Choose *Cloudflare WARP* or paste your server's code, then *Install*. |
+| **Windows 10/11** | Download **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)** and run it. Click *Install* for WARP, or enter your server code first. |
 | **Linux** | `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/client/install.sh \| bash` <br>Press Enter for WARP, or paste your server's code. |
 | **Own server** (optional) | On a Debian/Ubuntu VPS: `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/server/install.sh \| sudo bash` <br>It prints the pairing code (and a QR code). |
 
@@ -123,13 +123,20 @@ You can switch any time:
   - the programs in the tunnel (click one to remove it);
   - *Route a running program*;
   - WARP or pairing (copy the server's code, then choose *Pair with my server*);
+  - *Check for updates* checks GitHub on request and offers to open the download page. It never installs updates.
   - *Troubleshooting report*;
   - *Quit*. Quitting switches every program back to direct.
-- Programs are chosen **by executable name**. Every window of that program, and any helper programs
-  it started, go through the tunnel. The choice is kept after a restart.
-- **Uninstall:** Settings → Apps → Sideroute.
+- Selection applies to **every process with the same executable name**. Sideroute remembers
+  selections and detected helpers. A newly launched helper can connect directly before discovery,
+  and short-lived helpers may be missed. Shared helper names can affect other apps.
+- Setup needs Internet access. If ProxiFyre is missing, setup downloads version 2.6.4 from GitHub
+  and verifies the pinned SHA-256 before starting it. If GitHub is blocked, install that version
+  separately, then run setup again. Updates keep your current pairing by default.
+- To remove Sideroute, use Settings → Apps → Sideroute. ProxiFyre and Windows Packet Filter are
+  shared components. Remove them separately if no other software uses them.
 
-For unattended installs: `SiderouteSetup.exe setup --quiet [--warp | --code CODE] [--no-autostart]`.
+From an administrator terminal, run `SiderouteSetup.exe setup --quiet [--warp | --code CODE] [--no-autostart]`.
+Use `SiderouteSetup.exe uninstall --quiet --purge` to also delete keys and settings.
 
 ### Linux
 
@@ -180,9 +187,9 @@ Whoever runs the far end of the tunnel can see which addresses tunneled apps tal
 internet provider otherwise would. HTTPS still protects the content.
 
 **My antivirus or Google Drive says the installer is a virus.**
-That is a false positive. The installer is not code-signed yet, it contains another installer
-(ProxiFyre), and it installs a driver: this pattern resembles malware to heuristic scanners. The
-source is all here, and releases are built by GitHub Actions from it. Code signing is planned.
+The unsigned installer sets up a network driver, which can trigger alerts. Keep antivirus enabled.
+Download only from this project's releases, check the file against the release's `SHA256SUMS`,
+and stop if the checksum differs or you cannot verify the download.
 
 **Does it work with GoodbyeDPI or zapret?**
 Close them while you use Sideroute. They rewrite network packets and break connections through the
@@ -222,13 +229,18 @@ A VPN that captures all traffic on the same computer has not been tested togethe
   - On Windows, the tray app runs elevated through a scheduled task.
 - **Kill switch.**
   - Tunneled traffic can only leave through the tunnel.
-  - On Windows, if Sideroute stops unexpectedly, the chosen programs stay offline. *Quit* switches
-    them back to direct.
+  - On Windows, while ProxiFyre is filtering, redirected connections fail if the tray or tunnel
+    stops. *Quit* restores direct access. This does not cover boot before filtering starts,
+    filter restarts, existing IPv6 sessions, unidentified processes or fragmented IPv6 datagrams.
+    [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md) blocks
+    ordinary IPv6 destinations for selected apps so they can fall back to IPv4.
 - **DNS.**
   - On Linux, DNS queries a tunneled app sends itself go through the tunnel.
   - Lookups the operating system makes on an app's behalf use your normal DNS: on Windows always, on
     Linux with `nss-resolve`. The connections themselves still go through the tunnel. If that
-    matters to you, enable DNS-over-HTTPS in the app.
+    matters to you, enable DNS-over-HTTPS in the app. Windows can resolve names in a shared
+    service before ProxiFyre sees the connection. Changing that service would affect other apps,
+    so Sideroute leaves system DNS alone.
 - **Server isolation.** Tunnel clients cannot reach the server's private networks (Docker, Tailscale,
   cloud metadata) or each other.
 - **Local proxy.** On Windows, Sideroute's SOCKS5 proxy listens on `127.0.0.1:40871` without a
@@ -277,8 +289,7 @@ scripts/build-windows.sh    # SiderouteSetup.exe, cross-built on Linux (clang + 
 
 To build the Windows client on Windows:
 
-1. Run `scripts/fetch-windows-payload.sh` in Git Bash. It downloads the pinned `wireguard.dll` and
-   ProxiFyre setup.
+1. Run `scripts/fetch-windows-payload.sh` in Git Bash. It downloads the pinned `wireguard.dll` and its license.
 2. Set `SIDEROUTE_PAYLOAD_DIR` to its output.
 3. Run `cargo build --release -p sideroute-windows`.
 
@@ -298,7 +309,7 @@ To build the Windows client on Windows:
 |---|---|---|
 | [WireGuard](https://www.wireguard.com/) (kernel / `wireguard-tools`) | tunnel on Linux and the server | GPL-2.0, from your distribution |
 | [wireguard-nt](https://git.zx2c4.com/wireguard-nt/about/) (`wireguard.dll`) | tunnel on Windows | prebuilt-binaries license, bundled unmodified |
-| [ProxiFyre](https://github.com/wiresock/proxifyre) | per-program redirection on Windows | AGPL-3.0, separate program, its installer bundled unmodified |
+| [ProxiFyre](https://github.com/wiresock/proxifyre) | per-program redirection on Windows | AGPL-3.0, separate program, installer downloaded and SHA-256 verified |
 | [Windows Packet Filter](https://github.com/wiresock/ndisapi) | driver used by ProxiFyre | MIT |
 
 ## License

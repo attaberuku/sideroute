@@ -48,7 +48,10 @@ try {
     $probe = & $direct -q -4 --socks5 127.0.0.1:40871 -fsS --max-time 20 https://www.cloudflare.com/cdn-cgi/trace
     if ($LASTEXITCODE -or $probe -notcontains 'warp=on') { throw 'SOCKS tunnel failed' }
     Write-Host 'SOCKS tunnel OK'
-    $registration = (Get-FileHash "$data\warp.json").Hash
+    Invoke-App $app 'tray'
+    if (@(Get-Process Sideroute).Count -ne 1) { throw 'Multiple tray instances' }
+    $registration = (Get-Content -Raw "$data\client.json" | ConvertFrom-Json).warp.id
+    if (!$registration) { throw 'No WARP registration' }
     Invoke-App $app 'toggle SrPicked.exe'
     Assert-Trace $selected on
     Assert-Trace $direct off
@@ -56,6 +59,16 @@ try {
     Assert-Trace $selected off
     Invoke-App $app 'toggle SrPicked.exe'
     Assert-Trace $selected on
+    # A partial write must not silently reset the rule or turn the app direct.
+    $saved = [IO.File]::ReadAllBytes("$data\routes.json")
+    try {
+        Set-Content -NoNewline "$data\routes.json" '{'
+        $bad = Start-Process $app -ArgumentList 'toggle other.exe' -PassThru
+        if (!$bad.WaitForExit(20000) -or $bad.ExitCode -eq 0) { throw 'Accepted a corrupt program list' }
+        Assert-Trace $selected on
+    } finally {
+        [IO.File]::WriteAllBytes("$data\routes.json", $saved)
+    }
     Stop-ScheduledTask Sideroute
     Wait-Until 'tray exit' { !(Get-Process Sideroute -ErrorAction SilentlyContinue) }
     Assert-Trace $selected blocked
@@ -67,7 +80,7 @@ try {
     Clear-Content "$data\Sideroute.log"
     Invoke-App $Setup 'setup --quiet'
     Assert-Ready
-    if ((Get-FileHash "$data\warp.json").Hash -ne $registration) { throw 'Registration changed' }
+    if ((Get-Content -Raw "$data\client.json" | ConvertFrom-Json).warp.id -ne $registration) { throw 'Registration changed' }
     Assert-Trace $selected on
     Assert-Trace $direct off
 } catch {
@@ -94,6 +107,6 @@ Wait-Until 'uninstall' {
     !(Get-NetAdapter -Name Sideroute -ErrorAction SilentlyContinue) -and
     !(Get-Process Sideroute -ErrorAction SilentlyContinue) -and
     (Get-Service ProxiFyreService).Status -eq 'Stopped' -and
-    !(Select-String -Quiet '127.0.0.1:40871' "$pf\app-config.json" -ErrorAction SilentlyContinue)
+    (!(Test-Path "$pf\app-config.json") -or !(Select-String -SimpleMatch -Quiet '127.0.0.1:40871' "$pf\app-config.json"))
 }
 Assert-Trace $direct off
