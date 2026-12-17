@@ -12,8 +12,34 @@ if ((Test-Path $bin) -or (Test-Path $data) -or (Test-Path $pf)) { throw 'Expecte
 Copy-Item $direct $selected
 function Invoke-App($file, $arguments) {
     Write-Host "Running $(Split-Path -Leaf $file) $($arguments.Split(' ')[0])"
-    $p = Start-Process $file -ArgumentList $arguments -PassThru -RedirectStandardError "$env:TEMP\sr-error.txt"
-    if (!$p.WaitForExit(180000)) { throw 'Process did not exit' }
+    $watch = $arguments -match '^(setup|uninstall)\b'
+    if ($watch) {
+        Register-CimIndicationEvent -ClassName Win32_ProcessStartTrace -SourceIdentifier SrStarts | Out-Null
+    }
+    try {
+        $p = Start-Process $file -ArgumentList $arguments -PassThru -RedirectStandardError "$env:TEMP\sr-error.txt"
+        if (!$p.WaitForExit(180000)) { throw 'Process did not exit' }
+        if ($watch) {
+            # A later process event confirms that the subscription is live and
+            # lets WMI deliver events for short-lived children before we read them.
+            $marker = Start-Process "$env:SystemRoot\System32\where.exe" -ArgumentList '/q where.exe' -PassThru -Wait
+            Wait-Until 'process trace' {
+                $events = @(Get-Event -SourceIdentifier SrStarts -ErrorAction SilentlyContinue |
+                    ForEach-Object { $_.SourceEventArgs.NewEvent })
+                $events.ProcessID -contains $marker.Id
+            }
+            $events = @(Get-Event -SourceIdentifier SrStarts | ForEach-Object { $_.SourceEventArgs.NewEvent })
+            if ($events.ProcessID -notcontains $p.Id) { throw 'Setup missing from process trace' }
+            $children = @($events | Where-Object ParentProcessID -eq $p.Id | ForEach-Object ProcessName)
+            Write-Host "Direct children [$($children -join ', ')]"
+            if ($children -match '^(powershell|cmd|curl|schtasks)\.exe$') { throw 'Unexpected setup helper' }
+        }
+    } finally {
+        if ($watch) {
+            Unregister-Event -SourceIdentifier SrStarts
+            Remove-Event -SourceIdentifier SrStarts -ErrorAction SilentlyContinue
+        }
+    }
     if ($p.ExitCode -ne 0) {
         Get-Content "$env:TEMP\sr-error.txt" | ForEach-Object { $_ -replace '\b(\d+\.){3}\d+','[address]' }
         throw "Process failed ($($p.ExitCode))" }
@@ -257,8 +283,9 @@ try {
     Invoke-App $Setup 'setup --quiet --warp'
     Assert-Ready
     if (Test-Path "$env:PUBLIC\Desktop\ProxiFyre.lnk") { throw 'Unexpected ProxiFyre shortcut' }
-    $rule = Get-NetFirewallRule -Name Sideroute-WireGuard-Inbound-UDP
-    if ($rule.Action -ne 'Block' -or $rule.Direction -ne 'Inbound') { throw 'Unexpected firewall action' }
+    $rule = Get-NetFirewallRule -DisplayName 'Sideroute (UDP)'
+    if (@($rule).Count -ne 1 -or ($rule | Get-NetFirewallApplicationFilter).Program -ne $app -or
+        ($rule | Get-NetFirewallPortFilter).Protocol -ne 'UDP' -or $rule.Action -ne 'Block' -or $rule.Direction -ne 'Inbound') { throw 'Unexpected firewall action' }
     $probe = & $direct -q -4 --socks5 127.0.0.1:40871 -fsS --max-time 20 https://www.cloudflare.com/cdn-cgi/trace
     if ($LASTEXITCODE -or $probe -notcontains 'warp=on') { throw 'SOCKS tunnel failed' }
     Write-Host 'SOCKS tunnel OK'
@@ -351,7 +378,7 @@ try {
     Remove-Item $selected
 }
 Wait-Until 'uninstall' {
-    !(Get-NetFirewallRule -Name Sideroute-WireGuard-Inbound-UDP -ErrorAction SilentlyContinue) -and
+    !(Get-NetFirewallRule -DisplayName 'Sideroute (UDP)' -ErrorAction SilentlyContinue) -and
     !(Test-Path $bin) -and !(Test-Path $data) -and
     !(Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Sideroute.lnk") -and
     !(Test-Path 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Sideroute') -and

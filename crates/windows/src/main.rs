@@ -51,6 +51,8 @@ mod tray;
 #[cfg(windows)]
 mod update;
 #[cfg(windows)]
+mod http;
+#[cfg(windows)]
 mod wg;
 #[cfg(windows)]
 mod wizard;

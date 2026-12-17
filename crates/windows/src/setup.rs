@@ -9,7 +9,6 @@
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -23,10 +22,11 @@ use windows_sys::Win32::System::Threading::CreateMutexW;
 
 use crate::i18n::t;
 use crate::{app, procs, redirect, state};
+mod integration;
+use integration::{Task, task};
 
 pub const TASK: &str = "Sideroute";
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Sideroute";
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(payload)]
 mod payload {
@@ -68,21 +68,6 @@ fn wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
 }
 
-fn run_hidden(prog: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(prog)
-        .current_dir(system32(""))
-        .env("PSModulePath", system32(r"WindowsPowerShell\v1.0\Modules"))
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("{prog}: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).to_string())
-    } else {
-        Err(format!("{prog} {}: {}{}", args.join(" "), String::from_utf8_lossy(&out.stdout).trim(), String::from_utf8_lossy(&out.stderr).trim()))
-    }
-}
-
 pub fn system32(exe: &str) -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     format!(r"{root}\System32\{exe}")
@@ -112,21 +97,20 @@ fn stop_running() -> Result<(), String> {
     });
     for i in 0..100 {
         if !busy() { return Ok(()); }
-        if i == 30 { let _ = run_hidden(&system32("schtasks.exe"), &["/End", "/TN", TASK]); }
+        if i == 30 { let _ = task(TASK, Task::Stop); }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     Err(t("Close Sideroute and try again.", "Sideroute'ı kapatıp tekrar dene.").into())
 }
 
-/// Fetch the original signed upstream installer into the protected directory.
+/// Fetch the original unsigned upstream installer into the protected directory.
 /// Pin the complete file before executing it, including after HTTPS redirects.
 fn install_filter() -> Result<(), String> {
-    const URL: &str = "https://github.com/wiresock/proxifyre/releases/download/v2.6.4/ProxiFyre-2.6.4-win-x64-setup.exe";
+    const ASSET: &str = "/wiresock/proxifyre/releases/download/v2.6.4/ProxiFyre-2.6.4-win-x64-setup.exe";
     const SHA: &str = "afaf3ac8a2069f9653adb1b4a63b31d1edd8aa109ccdc367cf0d4462e78f5027";
     let setup = install_dir().join("ProxiFyre-setup.exe");
     let result = (|| {
-        run_hidden(&system32("curl.exe"), &["-q", "--proto", "=https", "-fsSL", "--retry", "2",
-            "--max-time", "120", "-o", &setup.to_string_lossy(), URL])
+        crate::http::download(ASSET, &setup)
             .map_err(|_| t("Could not download ProxiFyre. Check access to GitHub or install ProxiFyre 2.6.4 first, then retry.",
                            "ProxiFyre indirilemedi. GitHub erişimini kontrol et veya önce ProxiFyre 2.6.4 kurup tekrar dene.").to_string())?;
         use std::os::windows::fs::OpenOptionsExt;
@@ -165,21 +149,8 @@ fn install_filter() -> Result<(), String> {
 // in our process. Its API has no local-address option. Block unsolicited
 // inbound traffic explicitly; replies to outbound flows remain stateful.
 fn firewall(install: bool) -> Result<(), String> {
-    let exe = installed_exe().to_string_lossy().replace('\'', "''");
-    let script = format!(r#"
-$ErrorActionPreference='Stop'
-$name='Sideroute-WireGuard-Inbound-UDP'
-$exe='{exe}'
-$rule=Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
-if ($rule) {{
-    if (($rule | Get-NetFirewallApplicationFilter).Program -ne $exe) {{ throw 'Unexpected Sideroute firewall rule' }}
-    $rule | Remove-NetFirewallRule
-}}
-if (${install}) {{
-    New-NetFirewallRule -Name $name -DisplayName 'Sideroute (UDP)' -Program $exe -Direction Inbound -Protocol UDP -Action Block -Profile Any | Out-Null
-}}"#);
-    run_hidden(&system32(r"WindowsPowerShell\v1.0\powershell.exe"), &["-NoProfile","-NonInteractive","-Command",&script])
-        .map(|_| ()).map_err(|_| t("Could not configure Windows Firewall. Check its service and try again.",
+    integration::firewall(install)
+        .map_err(|_| t("Could not configure Windows Firewall. Check its service and try again.",
             "Windows Güvenlik Duvarı ayarlanamadı. Hizmeti kontrol edip tekrar dene.").into())
 }
 
@@ -223,38 +194,17 @@ fn register_task(autostart: bool) -> Result<(), String> {
 "#,
         xml_escape(&exe)
     );
-    let path = state::dir().join("Sideroute-task.xml");
-    // schtasks wants UTF-16 with a byte order mark
-    let mut bytes = vec![0xff, 0xfe];
-    for u in xml.encode_utf16() {
-        bytes.extend_from_slice(&u.to_le_bytes());
-    }
-    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    let r = run_hidden(&system32("schtasks.exe"), &["/Create", "/TN", TASK, "/XML", &path.to_string_lossy(), "/F"]);
-    let _ = std::fs::remove_file(&path);
-    r.map(|_| ())
+    task(TASK, Task::Register(&xml))
 }
 
 /// Starts the tray through the scheduled task (elevated, as the logged-on user).
 pub fn start_tray() -> Result<(), String> {
-    run_hidden(&system32("schtasks.exe"), &["/Run", "/TN", TASK]).map(|_| ())
+    task(TASK, Task::Start)
 }
 
 fn start_menu_shortcut() -> PathBuf {
     let base = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
     base.join(r"Microsoft\Windows\Start Menu\Programs\Sideroute.lnk")
-}
-
-fn create_shortcut() -> Result<(), String> {
-    let q = |p: &Path| p.to_string_lossy().replace('\'', "''");
-    let exe = installed_exe();
-    let script = format!(
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.IconLocation='{},0';$s.Description='Sideroute';$s.Save()",
-        q(&start_menu_shortcut()),
-        q(&exe),
-        q(&exe)
-    );
-    run_hidden(&system32(r"WindowsPowerShell\v1.0\powershell.exe"), &["-NoProfile", "-NonInteractive", "-Command", &script]).map(|_| ())
 }
 
 fn reg_set_str(key: HKEY, name: &str, value: &str) {
@@ -302,8 +252,8 @@ fn migrate_legacy() {
     if !old_data.exists() && !old_dir.exists() {
         return;
     }
-    let _ = run_hidden(&system32("schtasks.exe"), &["/End", "/TN", "app-tunnel"]);
-    let _ = run_hidden(&system32("schtasks.exe"), &["/Delete", "/TN", "app-tunnel", "/F"]);
+    let _ = task("app-tunnel", Task::Stop);
+    let _ = task("app-tunnel", Task::Delete);
     let new_data = state::dir();
     if crate::protection::trusted(&old_data) && !new_data.join("client.json").exists() {
         let _ = std::fs::create_dir_all(&new_data);
@@ -442,7 +392,7 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
     step(5, t("Setting up the start at logon...", "Açılışta başlatma ayarlanıyor..."));
     firewall(true)?;
     register_task(opts.autostart)?;
-    create_shortcut()?;
+    integration::shortcut()?;
     register_uninstall()?;
 
     step(6, t("Done", "Tamamlandı"));
@@ -454,7 +404,7 @@ pub fn uninstall(purge: bool) -> Result<(), String> {
     let _guard = SetupGuard::acquire()?;
     stop_running()?;
     if state::dir().exists() { app::off()?; }
-    let _ = run_hidden(&system32("schtasks.exe"), &["/Delete", "/TN", TASK, "/F"]);
+    task(TASK, Task::Delete)?;
     firewall(false)?;
     let _ = std::fs::remove_file(start_menu_shortcut());
     let key = wide(UNINSTALL_KEY);
@@ -470,14 +420,27 @@ pub fn uninstall(purge: bool) -> Result<(), String> {
     if !dir.exists() { return Ok(()); }
     writable(&installed_exe())?;
     writable(&dir.join("Sideroute.new"))?;
-    if !running_installed() {
-        return std::fs::remove_dir_all(dir).map_err(|e| e.to_string());
+    if running_installed() {
+        defer_running_image(&dir)?;
     }
-    // Wait for our mapped image to be released before removing it.
-    let script = format!("Wait-Process -Id {} -ErrorAction SilentlyContinue; Remove-Item -LiteralPath '{}' -Recurse -Force",
-        std::process::id(), dir.to_string_lossy().replace('\'', "''"));
-    Command::new(system32(r"WindowsPowerShell\v1.0\powershell.exe"))
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| e.to_string())?;
+    std::fs::remove_dir_all(dir).map_err(|e| e.to_string())
+}
+
+// Windows cannot unlink a mapped executable. Queue only that image for
+// deletion at reboot, under a unique path so a reinstall is never deleted.
+fn defer_running_image(dir: &Path) -> Result<(), String> {
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
+    let exe = installed_exe();
+    let pending = dir.with_file_name(format!("Sideroute-uninstall-{}.exe", std::process::id()));
+    if pending.try_exists().map_err(|e| e.to_string())? {
+        return Err(t("Restart Windows and retry.", "Windows’u yeniden başlatıp tekrar dene.").into());
+    }
+    std::fs::rename(&exe, &pending).map_err(|e| e.to_string())?;
+    let path = wide(&pending.to_string_lossy());
+    if unsafe { MoveFileExW(path.as_ptr(), std::ptr::null(), MOVEFILE_DELAY_UNTIL_REBOOT) } == 0 {
+        let error = std::io::Error::last_os_error();
+        let _ = std::fs::rename(pending, exe);
+        return Err(error.to_string());
+    }
     Ok(())
 }

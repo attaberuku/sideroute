@@ -272,8 +272,8 @@ fn page(h: HWND, next: Page, message: &str) {
                 )
             },
             t(
-                "Sideroute installs ProxiFyre and its network driver. Cloudflare’s terms apply when you use WARP.",
-                "Kurulum ProxiFyre’ı ve ağ sürücüsünü yükler. WARP’ı seçersen Cloudflare’ın kullanım koşulları geçerlidir.",
+                "Setup downloads and installs ProxiFyre and its network filter driver if needed. WARP terms apply.",
+                "Gerekirse ProxiFyre ve ağ filtresi sürücüsü indirilip kurulur. WARP’ı seçersen koşulları geçerlidir.",
             ),
             install,
         ),
@@ -282,8 +282,8 @@ fn page(h: HWND, next: Page, message: &str) {
             "",
             t("Choose a connection", "Bağlantını seç"),
             t(
-                "Setup installs ProxiFyre and its driver. WARP terms apply if selected.",
-                "ProxiFyre ve sürücüsü kurulur. WARP’ı seçersen kullanım koşulları geçerlidir.",
+                "Setup downloads and installs ProxiFyre and its network filter driver if needed.",
+                "Gerekirse ProxiFyre ve ağ filtresi sürücüsü indirilip kurulur.",
             ),
             install,
         ),
