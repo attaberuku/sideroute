@@ -39,6 +39,8 @@ mod programs;
 #[cfg(windows)]
 mod redirect;
 #[cfg(windows)]
+mod restart;
+#[cfg(windows)]
 mod setup;
 #[cfg(windows)]
 mod socks;

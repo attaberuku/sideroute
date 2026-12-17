@@ -71,7 +71,8 @@ WARP’ı denemek için seçtiğin tarayıcıda [bağlantı bilgilerini](https:/
   artı bir eşleştirme kodu (WARP'ta o da yok).
 - **Tünel koruması.**
   - Tünel düşerse yönlendirilen bağlantılar kesilir. Windows’ta bunun için ProxiFyre filtresinin
-    çalışması gerekir. Açılışta veya filtre yeniden başlarken uygulamalar doğrudan bağlanabilir.
+    çalışması gerekir. Kurallar değişirken Sideroute, yolunu bildiği seçili uygulamaların yeni
+    bağlantılarını geçici olarak engeller. Sınırlamalar aşağıda.
   - Windows’ta etkin filtre, seçilen uygulamaların yeni IPv6 internet bağlantılarını engeller. Sınırlamalar aşağıda.
   - Yerel ağ adresleri (yazıcı, NAS) yerelde kalır.
 - **Güvenli eşleştirme.** Anahtarlar cihazında üretilir, özel anahtar cihazdan hiç çıkmaz.
@@ -316,8 +317,13 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
   - Linux’ta tüneldeki trafik yalnızca tünelden çıkabilir.
   - Windows’ta kesintisiz bir bağlantı engeli (kill switch) yoktur. ProxiFyre filtreleme yaparken simge uygulaması veya tünel durursa yönlendirilen
     bağlantılar kesilir. *Çık* doğrudan bağlantıyı geri getirir. Oturum açarken filtre başlamadan önce,
-    seçim değişince filtre yeniden başlarken veya ProxiFyre çöktükten sonra düzelene kadar seçilen
-    uygulamalar **doğrudan bağlanabilir**. IPv4 TCP bağlantılarını yenilemek gönderilmiş verileri geri
+    ya da filtre beklenmedik şekilde durursa seçili uygulamalar **doğrudan bağlanabilir**.
+    Sideroute filtreyi yeniden başlatırken Windows, yolunu bildiği seçili uygulamaların dışarıya
+    yeni TCP ve UDP bağlantılarını IPv4 ve IPv6’da engeller. Bilgisayarın kendi içindeki bağlantılar
+    bundan etkilenmez. Yeniden başlatma başarısız olsa bile işlem bittiğinde veya işlemi yapan
+    program kapandığında engel kalkar. Dosya yolu o anda bilinmeyen yardımcılar, yeni sürümler veya
+    dosya adıyla seçilmiş uygulamalar doğrudan bağlanabilir. Açık bağlantılar kopabilir veya
+    koruma dışında kalabilir. IPv4 TCP bağlantılarını yenilemek gönderilmiş verileri geri
     alamaz. Mevcut IPv6 oturumlarında, tanımlanamayan işlemlerde ve parçalanmış IPv6 paketlerinde
     bu koruma yoktur. [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md)
     normal IPv6 bağlantılarını engeller ve seçilen uygulamalar IPv4’e dönebilir.

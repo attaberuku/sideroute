@@ -156,7 +156,8 @@ pub fn stop() -> Result<(), String> {
 }
 
 /// Routes exactly `apps` through the SOCKS5 server on `port` (stops redirection when empty).
-pub fn apply(apps: &[String], port: u16) -> Result<(), String> {
+pub fn apply(routes: &crate::state::Routes, guard: &mut Option<crate::restart::Guard>) -> Result<(), String> {
+    let apps = routes.names();
     if !installed() {
         return Err(t("Run setup again to install ProxiFyre.", "ProxiFyre için kurulumu tekrar çalıştır.").into());
     }
@@ -176,10 +177,15 @@ pub fn apply(apps: &[String], port: u16) -> Result<(), String> {
             std::fs::write(crate::state::dir().join("resume-proxifyre"), []).map_err(|e| e.to_string())?;
         }
     }
-    let config = config(apps, port);
+    let config = config(&apps, crate::state::SOCKS_PORT);
     let bytes = serde_json::to_vec_pretty(&config).map_err(|e| e.to_string())?;
     if state_name() == "running" && std::fs::read(&path).is_ok_and(|v| v == bytes) {
         return Ok(());
+    }
+    // The caller retains the session through a possible rollback. Never
+    // interrupt a working filter if installing the temporary blocks fails.
+    if guard.is_none() {
+        *guard = Some(crate::restart::Guard::acquire(routes)?);
     }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, bytes)

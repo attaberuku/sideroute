@@ -11,7 +11,7 @@ $selected = "$env:TEMP\SrPicked.exe"
 if ((Test-Path $bin) -or (Test-Path $data) -or (Test-Path $pf)) { throw 'Expected a clean machine' }
 Copy-Item $direct $selected
 function Invoke-App($file, $arguments) {
-    Write-Host "Running $(Split-Path -Leaf $file) $arguments"
+    Write-Host "Running $(Split-Path -Leaf $file) $($arguments.Split(' ')[0])"
     $p = Start-Process $file -ArgumentList $arguments -PassThru -RedirectStandardError "$env:TEMP\sr-error.txt"
     if (!$p.WaitForExit(180000)) { throw 'Process did not exit' }
     if ($p.ExitCode -ne 0) {
@@ -28,7 +28,7 @@ function Wait-Until($label, [scriptblock]$condition) {
 function Assert-Trace($file, $expected) {
     $trace = & $file -q -4 --noproxy '*' -fsS --max-time 15 https://www.cloudflare.com/cdn-cgi/trace
     if ($expected -eq 'blocked') {
-        if ($LASTEXITCODE -eq 0 -or $trace) { throw 'Selected app leaked with tunnel down' }
+        if ($LASTEXITCODE -eq 0 -or $trace) { throw "Selected request succeeded while blocked ($($trace -match '^warp='), curl $LASTEXITCODE)" }
     } elseif ($LASTEXITCODE -ne 0 -or $trace -notcontains "warp=$expected") {
         throw "Expected warp=$expected, got $($trace -match '^warp=') (curl $LASTEXITCODE)"
     }
@@ -44,6 +44,98 @@ function Test-FilterReady {
         return $true
     } catch [IO.IOException] {
         return $false
+    }
+}
+
+# Keep the selected name alive through a real monitor tick, without changing
+# which running programs match. Learning the image must not replace the service.
+function Assert-LearnImage {
+    $before = (Get-Process ProxiFyre).Id
+    Copy-Item "$env:SystemRoot\System32\ping.exe" $selected -Force
+    $p = Start-Process $selected -ArgumentList '-n 90 127.0.0.1' -WindowStyle Hidden -PassThru
+    try {
+        Wait-Until 'monitor learned selected path' {
+            $routes = Get-Content -Raw "$data\routes.json" | ConvertFrom-Json
+            ($routes.images.'SrPicked.exe' -eq $selected -or $routes.apps -contains $selected) -and (Test-FilterReady)
+        }
+        if ((Get-Process ProxiFyre).Id -ne $before) { throw 'Learning the image restarted the filter' }
+    } finally {
+        $p.Kill()
+        $p.WaitForExit()
+        Copy-Item $direct $selected -Force
+    }
+}
+
+# Stretch the real monitor's stop/start interval. Suspend only our disposable
+# tray, after SCM reports STOPPED, and always resume it even on assertion failure.
+function Assert-Restart {
+    if (!('SrPause' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class SrPause {
+    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(System.IntPtr process);
+    [DllImport("ntdll.dll")] public static extern int NtResumeProcess(System.IntPtr process);
+}
+'@
+    }
+    $tray = Get-Process Sideroute
+    $service = Get-Service ProxiFyreService
+    $parentPath = "$env:TEMP\SrLaunch.exe"
+    $childPath = "$env:TEMP\SrChild.exe"
+    Copy-Item "$env:SystemRoot\System32\cmd.exe" $parentPath
+    Copy-Item "$env:SystemRoot\System32\ping.exe" $childPath
+    $parent = $null
+    $loop = $null
+    $stop = "$env:TEMP\SrStop"
+    Remove-Item $stop -ErrorAction SilentlyContinue
+    try {
+        Invoke-App $app "toggle `"$parentPath`""
+        $before = (Get-Process ProxiFyre).Id
+        $config = Get-Content -Raw "$pf\app-config.json" | ConvertFrom-Json
+        if ($config.proxies[0].appNames -notcontains $selected) { throw 'Expected an exact path for the selected probe' }
+        Assert-Trace $selected on
+        $loop = Start-Job -ArgumentList $selected,$stop -ScriptBlock {
+            param($file, $stop)
+            while (!(Test-Path $stop)) {
+                $trace = & $file -q -4 --noproxy '*' -fs --max-time 10 https://www.cloudflare.com/cdn-cgi/trace
+                if ($trace -contains 'warp=off') { throw 'Direct connection during filter change' }
+                if ($trace -contains 'warp=on') { 'on' }
+            }
+        }
+        Wait-Until 'selected loop active' { (Receive-Job $loop -Keep) -contains 'on' }
+        $parent = Start-Process $parentPath -ArgumentList '/d /c SrChild.exe -n 90 127.0.0.1' -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $service.Refresh()
+            if ($timer.Elapsed.TotalSeconds -gt 20) { throw 'No helper restart' }
+        } until ($service.Status -eq 'Stopped')
+        if ([SrPause]::NtSuspendProcess($tray.Handle)) { throw 'Cannot pause monitor' }
+        try {
+            $service.Refresh()
+            if ($service.Status -ne 'Stopped') { throw 'Missed restart window' }
+            Assert-Trace $direct off
+            1..3 | ForEach-Object { Assert-Trace $selected blocked }
+        } finally {
+            if ([SrPause]::NtResumeProcess($tray.Handle)) { throw 'Cannot resume monitor' }
+        }
+        Wait-Until 'helper restart' {
+            (Test-FilterReady) -and (Get-Process ProxiFyre).Id -ne $before -and
+            (Select-String -SimpleMatch -Quiet 'SrChild.exe' "$pf\app-config.json")
+        }
+        Assert-Trace $selected on
+    } finally {
+        if ($loop) {
+            New-Item -ItemType File $stop | Out-Null
+            $loop | Wait-Job | Out-Null
+        }
+        Get-Process SrChild -ErrorAction SilentlyContinue | Where-Object Path -eq $childPath | Stop-Process
+        if ($parent) { $null = $parent.WaitForExit(5000) }
+        Invoke-App $app "toggle `"$parentPath`""
+        Remove-Item $parentPath,$childPath
+        if ($loop) {
+            Remove-Item $stop
+            Receive-Job $loop -Wait -AutoRemoveJob -ErrorAction Stop | Out-Null
+        }
     }
 }
 
@@ -164,6 +256,8 @@ try {
     $previous = (Get-FileHash "$pf\app-config.json").Hash
     Invoke-App $app 'toggle SrPicked.exe'
     Assert-Trace $selected on
+    Assert-LearnImage
+    Assert-Restart
     Assert-LateHelper
     Assert-AppUpdate
     # Stop-Service waits for a stable Stopped state and can report a failure

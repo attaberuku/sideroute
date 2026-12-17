@@ -70,7 +70,8 @@ in your selected browser. Look for `warp=on`. If you use your own server, look f
   plus one pairing code (or none with WARP).
 - **Tunnel protection.**
   - If the tunnel drops, redirected connections fail. On Windows this requires active
-    ProxiFyre filtering. Apps can connect directly during startup or filter restarts.
+    ProxiFyre filtering. During rule changes, Sideroute temporarily blocks new connections
+    from selected executables it can identify. See the limits below.
   - On Windows, the active filter blocks new IPv6 Internet connections for selected apps. See the limitations below.
   - LAN addresses (printers, NAS) stay local.
 - **Secure pairing.** Keys are generated on your device, the private key never leaves it, and the
@@ -314,8 +315,12 @@ A VPN that captures all traffic on the same computer has not been tested togethe
   - On Linux, tunneled traffic can only leave through the tunnel.
   - Windows has no continuous kill switch. While ProxiFyre is filtering, redirected connections fail if the tray or tunnel
     stops. *Quit* restores direct access. Selected apps **can connect directly** before
-    filtering starts at sign-in, while rules restart after a selection change, or if ProxiFyre
-    crashes until recovery. Reconnecting established IPv4 TCP sessions cannot undo traffic
+    filtering starts at sign-in or if the filter stops unexpectedly. When Sideroute restarts
+    ProxiFyre, Windows temporarily blocks new outbound TCP and UDP connections over IPv4 and
+    IPv6 for known selected executable paths, except loopback. The block ends when the operation
+    finishes or its process exits, even if the restart fails. A helper, a new version or an app
+    selected by filename can still connect directly if its path was unknown when the restart
+    began. Existing flows can break or escape this protection. Closing IPv4 TCP sessions cannot undo traffic
     already sent. Existing IPv6 sessions, unidentified processes and fragmented IPv6 datagrams
     are also outside this protection.
     [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md) blocks

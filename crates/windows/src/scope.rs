@@ -132,3 +132,20 @@ fn install_boundaries() {
         assert_eq!(rule(&p), p);
     }
 }
+
+pub fn changed(before: &[String], after: &[String], path: &str) -> bool {
+    let selected = |rules: &[String]| rules.iter().any(|rule| covers(rule, path));
+    selected(before) != selected(after)
+}
+
+#[test]
+fn migration_and_helper_coverage() {
+    let name = vec!["main.exe".to_string()];
+    let folder = vec![r"C:\Apps\One\".to_string()];
+    assert!(!changed(&name, &folder, r"C:\Apps\One\Main.exe"));
+    assert!(changed(&name, &folder, r"C:\Apps\Two\Main.exe"));
+    assert!(changed(&name, &folder, r"C:\Apps\One\Voice.exe"));
+    let mut redundant = folder.clone();
+    redundant.push(r"C:\Apps\One\Voice.exe".into());
+    assert!(!changed(&folder, &redundant, r"C:\Apps\One\Voice.exe"));
+}

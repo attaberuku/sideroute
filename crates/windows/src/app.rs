@@ -39,17 +39,26 @@ pub fn pair(code: &str) -> Result<String, String> {
 }
 
 /// Applies the program list: redirection, then closing the moved programs' connections.
-fn apply(old: &state::Routes, routes: &state::Routes, changed: &[String]) -> Result<usize, String> {
+fn apply(old: &state::Routes, routes: &state::Routes) -> Result<(), String> {
+    let before = old.names();
+    let after = routes.names();
     routes.save()?;
-    if let Err(e) = redirect::apply(&routes.names(), state::SOCKS_PORT) {
+    if before == after && redirect::state_name() == "running" {
+        return Ok(());
+    }
+    let mut guard = None;
+    if let Err(e) = redirect::apply(routes, &mut guard) {
         old.save()?;
-        let _ = redirect::apply(&old.names(), state::SOCKS_PORT);
+        let _ = redirect::apply(old, &mut guard);
         return Err(e);
     }
-    // Restarting the filter also exposed unchanged programs to direct TCP.
-    let mut affected = routes.names();
-    affected.extend_from_slice(changed);
-    Ok(reconnect(&affected))
+    // Only reset Internet sockets whose owner actually changed route.
+    let moved = procs::all_processes().into_iter().filter_map(|(pid, _, exe)| {
+        let path = procs::image_path(pid).unwrap_or(exe);
+        crate::scope::changed(&before, &after, &path).then_some(pid)
+    }).collect();
+    procs::close_connections(&moved);
+    Ok(())
 }
 
 /// A selected program may already have established direct connections before
@@ -69,9 +78,10 @@ fn reconnect(names: &[String]) -> usize {
     procs::close_connections(&pids)
 }
 
-fn restore_filter(names: &[String]) -> Result<(), String> {
-    redirect::apply(names, state::SOCKS_PORT)?;
-    reconnect(names);
+fn restore_filter(routes: &state::Routes) -> Result<(), String> {
+    let mut guard = None;
+    redirect::apply(routes, &mut guard)?;
+    reconnect(&routes.names());
     Ok(())
 }
 
@@ -101,12 +111,10 @@ pub fn toggle(exe: &str) -> Result<bool, String> {
     if keys.next().is_some() {
         return Err(t("Choose a specific app window.", "Bir uygulama penceresi seç.").into());
     }
-    let mut changed = Vec::new();
     let now = if let Some(key) = found {
         routes.apps.retain(|a| a != key);
         routes.images.remove(key);
-        changed.push(key.clone());
-        changed.extend(routes.related.remove(key).unwrap_or_default());
+        routes.related.remove(key);
         false
     } else {
         let image = if local(&input) && procs::allowed(file(&input)) && std::path::Path::new(&input).is_file() {
@@ -139,7 +147,8 @@ pub fn toggle(exe: &str) -> Result<bool, String> {
         routes.apps.push(key);
         true
     };
-    apply(&old, &routes, &changed)?;
+    migrate(&mut routes);
+    apply(&old, &routes)?;
     Ok(now)
 }
 
@@ -157,14 +166,14 @@ pub fn off() -> Result<(), String> {
 pub fn restore() -> Result<(), String> {
     let _lock = state::lock()?;
     let mut routes = state::Routes::load()?;
-    if migrate(&mut routes) {
+    if !migrate(&mut routes).is_empty() {
         routes.save()?;
     }
     let names = routes.names();
     if names.is_empty() {
         return redirect::stop();
     }
-    restore_filter(&names)
+    restore_filter(&routes)
 }
 
 /// Stops redirecting (when quitting) but keeps the list for the next start.
@@ -176,8 +185,8 @@ pub fn off_keep_list() -> Result<(), String> {
 }
 
 // v0.1.0 only stored the file name. Preserve it until a unique image is known.
-fn migrate(routes: &mut state::Routes) -> bool {
-    let mut changed = false;
+fn migrate(routes: &mut state::Routes) -> Vec<(String, String)> {
+    let mut learned = Vec::new();
     for old in routes.apps.clone() {
         if !procs::allowed(&old) {
             continue;
@@ -195,11 +204,13 @@ fn migrate(routes: &mut state::Routes) -> bool {
             routes.apps.push(key.clone());
         }
         routes.images.remove(&old);
-        routes.related.remove(&old);
-        routes.images.insert(key, path);
-        changed = true;
+        if let Some(kids) = routes.related.remove(&old) {
+            routes.related.entry(key.clone()).or_default().extend(kids);
+        }
+        routes.images.insert(key, path.clone());
+        learned.push((old, path));
     }
-    changed
+    learned
 }
 
 /// A launcher can create a helper after the user selects it. Remember the
@@ -211,21 +222,37 @@ pub fn reconcile() -> Result<(), String> {
         return Ok(());
     }
     let mut routes = old.clone();
-    let mut added = Vec::new();
-    let migrated = migrate(&mut routes);
+    let mut added = false;
+    let learned = migrate(&mut routes);
     for app in &routes.apps {
         for name in procs::helpers(app) {
             let kids = routes.related.entry(app.clone()).or_default();
             if !kids.contains(&name) {
-                kids.push(name.clone());
-                added.push(name);
+                kids.push(name);
+                added = true;
             }
         }
     }
-    if migrated || !added.is_empty() {
-        apply(&old, &routes, &added)?;
-    } else if redirect::state_name() != "running" {
-        restore_filter(&old.names())?;
+    if redirect::state_name() != "running" {
+        routes.save()?;
+        restore_filter(&routes)?;
+    } else if added || !learned.is_empty() {
+        let before = old.names();
+        let after = routes.names();
+        if !added && !procs::all_processes().into_iter().any(|(pid, _, exe)| {
+            let path = procs::image_path(pid).unwrap_or(exe);
+            crate::scope::changed(&before, &after, &path)
+        }) {
+            // Keep the effective name rule until the next real change. Save
+            // the path now so a later restart can protect even a dormant app.
+            let mut pending = old.clone();
+            pending.images.extend(learned);
+            if pending.images != old.images {
+                pending.save()?;
+            }
+        } else {
+            apply(&old, &routes)?;
+        }
     }
     Ok(())
 }
