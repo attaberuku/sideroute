@@ -44,7 +44,10 @@ fn apply(old: &state::Routes, routes: &state::Routes, changed: &[String]) -> Res
         let _ = redirect::apply(&old.names(), state::SOCKS_PORT);
         return Err(e);
     }
-    Ok(reconnect(changed))
+    // Restarting the filter also exposed unchanged programs to direct TCP.
+    let mut affected = routes.names();
+    affected.extend_from_slice(changed);
+    Ok(reconnect(&affected))
 }
 
 /// A selected program may already have established direct connections before
@@ -52,7 +55,8 @@ fn apply(old: &state::Routes, routes: &state::Routes, changed: &[String]) -> Res
 /// Snapshot once and close only those programs' established Internet sockets.
 fn reconnect(names: &[String]) -> usize {
     let pids = procs::all_processes().into_iter()
-        .filter_map(|(pid, _, exe)| names.contains(&exe).then_some(pid))
+        .filter_map(|(pid, _, exe)| (names.contains(&exe) || (names.iter().any(|n| n.rsplit_once('\\').is_some_and(|(_, file)| file.to_lowercase() == exe)) &&
+            procs::image_path(pid).is_some_and(|p| names.iter().any(|n| n.eq_ignore_ascii_case(&p))))).then_some(pid))
         .collect();
     procs::close_connections(&pids)
 }
@@ -83,11 +87,11 @@ pub fn toggle(exe: &str) -> Result<bool, String> {
     } else {
         apps.push(exe.clone());
         // like on Linux, the whole program goes: also what it started under other names
-        let mut kids: Vec<String> = procs::descendants(&exe).into_iter().map(|k| k.1).filter(|n| !procs::is_system_helper(n)).collect();
+        let mut kids: Vec<String> = procs::helpers(&exe);
         kids.sort();
         kids.dedup();
         if !kids.is_empty() {
-            crate::log::log(&format!("{exe}: also routing {}", kids.join(", ")));
+            crate::log::log(&format!("{exe}: also routing {} helpers", kids.len()));
             changed.extend(kids.clone());
             related.insert(exe.clone(), kids);
         }
@@ -134,8 +138,7 @@ pub fn reconcile() -> Result<(), String> {
     let mut routes = old.clone();
     let mut added = Vec::new();
     for app in &old.apps {
-        for (_, name) in procs::descendants(app) {
-            if procs::is_system_helper(&name) { continue; }
+        for name in procs::helpers(app) {
             let kids = routes.related.entry(app.clone()).or_default();
             if !kids.contains(&name) {
                 kids.push(name.clone());

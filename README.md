@@ -44,7 +44,7 @@ The tunnel can end at:
   - LAN addresses (printers, NAS) stay local.
 - **Secure pairing.** Keys are generated on your device, the private key never leaves it, and the
   pairing code pins the server's certificate.
-- **Fits in.** A notification-area icon and a hotkey on Windows. A Linux desktop window and tray menu, plus a
+- **Fits in.** A native window, tray icon and hotkey on Windows. A Linux desktop window and tray menu, plus a
   window-menu entry and hotkey on KDE Plasma.
 - **Small and open.** Written in Rust, built on WireGuard, dual-licensed MIT / Apache-2.0.
 
@@ -58,8 +58,8 @@ The tunnel can end at:
 
 Then:
 
-- **Windows:** press **`Ctrl+Alt+V`** in a program, or use the tray icon's menu → *Route a running
-  program*.
+- **Windows:** choose **Finish**. In Sideroute, find a running program and click **Off** to
+  turn the tunnel on for it. Click **On** to switch back to direct.
 - **KDE Plasma:** press **`Meta+Alt+V`**, or right-click the title bar → *Route through Sideroute*.
 - **Linux, any desktop:** open **Sideroute** from Applications → *Route a running program*. Check a program to remember it. Uncheck it to connect directly.
 
@@ -114,11 +114,14 @@ You can switch any time:
 
 ### Windows
 
+- Open **Sideroute** from Start or left-click its tray icon. The window shows connection
+  status, saved programs and a searchable list of open programs. Closing it keeps Sideroute
+  running. **More** contains connection settings, diagnostics, updates and Quit.
 - **Ctrl+Alt+V** moves the program of the active window into the tunnel, or back. A notification
   confirms it.
 - **Tray icon:** grey when idle, green while programs are tunneled, amber when the tunnel has a
   problem. Its tooltip lists the tunneled programs.
-- **Menu:**
+- **Right-click menu:**
   - the status line and traffic;
   - the programs in the tunnel (click one to remove it);
   - *Route a running program*;
@@ -128,7 +131,11 @@ You can switch any time:
   - *Quit*. Quitting switches every program back to direct.
 - Selection applies to **every process with the same executable name**. Sideroute remembers
   selections and detected helpers. A newly launched helper can connect directly before discovery,
-  and short-lived helpers may be missed. Shared helper names can affect other apps.
+  and short-lived helpers may be missed. ProxiFyre 2.6.4 matches detected helpers by full
+  path substring. Helpers shared at the same path affect all callers. After an upgrade,
+  helpers previously stored by name must be detected again.
+- WireGuardNT binds a UDP port. Setup blocks unsolicited inbound UDP for the installed
+  Sideroute executable in Windows Firewall and removes this rule on uninstall.
 - Setup needs Internet access. If ProxiFyre is missing, setup downloads version 2.6.4 from GitHub
   and verifies the pinned SHA-256 before starting it. If GitHub is blocked, install that version
   separately, then run setup again. Updates keep your current pairing by default.
@@ -264,10 +271,13 @@ A VPN that captures all traffic on the same computer has not been tested togethe
     and process IDs must belong to the calling user.
   - On Windows, the tray app runs elevated through a scheduled task.
 - **Kill switch.**
-  - Tunneled traffic can only leave through the tunnel.
+  - On Linux, tunneled traffic can only leave through the tunnel.
   - On Windows, while ProxiFyre is filtering, redirected connections fail if the tray or tunnel
-    stops. *Quit* restores direct access. This does not cover boot before filtering starts,
-    filter restarts, existing IPv6 sessions, unidentified processes or fragmented IPv6 datagrams.
+    stops. *Quit* restores direct access. Selected programs **can connect directly** before
+    filtering starts at sign-in, while rules restart after a selection change, or if ProxiFyre
+    crashes until recovery. Reconnecting established IPv4 TCP sessions cannot undo traffic
+    already sent. Existing IPv6 sessions, unidentified processes and fragmented IPv6 datagrams
+    are also outside this protection.
     [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md) blocks
     ordinary IPv6 destinations for selected apps so they can fall back to IPv4.
 - **DNS.**

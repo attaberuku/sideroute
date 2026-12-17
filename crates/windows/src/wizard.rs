@@ -125,7 +125,7 @@ fn s(v: i32, dpi: i32) -> i32 {
     v * dpi / 96
 }
 
-fn font(pt: i32, weight: i32, dpi: i32) -> HFONT {
+pub(crate) fn font(pt: i32, weight: i32, dpi: i32) -> HFONT {
     let face = wide("Segoe UI");
     unsafe {
         CreateFontW(-(pt * dpi / 72), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_DEFAULT_PRECIS as u32,
@@ -152,7 +152,7 @@ fn set_checked(h: HWND, on: bool) {
     unsafe { SendMessageW(h, BM_SETCHECK, on as usize, 0) };
 }
 
-fn text_of(h: HWND) -> String {
+pub(crate) fn text_of(h: HWND) -> String {
     let n = unsafe { GetWindowTextLengthW(h) } as usize;
     let mut buf = vec![0u16; n + 1];
     let got = unsafe { GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32) } as usize;
@@ -314,8 +314,8 @@ fn finish_text(paired: &str) -> String {
         s.push_str("\n\n");
     }
     s.push_str(t(
-        "Press Ctrl+Alt+V in a program to send it through the tunnel, and again to switch it back.\n\nThe Sideroute icon in the notification area shows the state and lists the programs in the tunnel; its menu can also add programs.",
-        "Bir programdayken Ctrl+Alt+V'ye bas: program tünele girer, tekrar basınca çıkar.\n\nBildirim alanındaki Sideroute simgesi durumu ve tüneldeki programları gösterir; menüsünden program da ekleyebilirsin.",
+        "Choose Finish to open Sideroute. Turn on the programs you want in the tunnel. You can reopen Sideroute from Start or the tray icon.",
+        "Sideroute’u açmak için Bitir’i seç. Tünelden bağlanmasını istediğin programları aç. Sideroute’u Başlat menüsünden veya bildirim alanındaki simgeden tekrar açabilirsin.",
     ));
     s
 }
@@ -361,6 +361,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 },
                 (ID_BACK, BN_CLICKED) => page(&u, 0),
                 (ID_FINISH, BN_CLICKED) => {
+                    if u.ok {
+                        if let Err(e) = crate::tray::wait_present() {
+                            unsafe { MessageBoxW(hwnd, wide(&e).as_ptr(), wide("Sideroute").as_ptr(), MB_OK | MB_ICONWARNING) };
+                        }
+                    }
                     unsafe { DestroyWindow(hwnd) };
                 }
                 _ => {}

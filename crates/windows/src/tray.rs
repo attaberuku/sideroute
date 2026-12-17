@@ -37,6 +37,7 @@ const WM_TRAY: u32 = WM_APP + 1;
 /// Posted by the command line after pairing or changing the list.
 pub const WM_RELOAD: u32 = WM_APP + 2;
 const WM_BALLOON: u32 = WM_APP + 3;
+const WM_PRESENT: u32 = WM_APP + 5;
 const WM_REFRESH: u32 = WM_APP + 4;
 
 const ID_PAIR_CLIPBOARD: usize = 10;
@@ -115,7 +116,7 @@ fn look() -> (HICON, String) {
     let line2 = if apps.is_empty() {
         t("No programs in the tunnel", "Tünelde program yok").to_string()
     } else {
-        t1("In the tunnel: {}", "Tünelde: {}", &state::redirected_names().join(", "))
+        t1("In the tunnel: {}", "Tünelde: {}", &apps.join(", "))
     };
     // icon resources (windows/app.rc): 2 idle, 3 programs tunneled, 4 problem
     let i = match health {
@@ -266,12 +267,21 @@ fn connect() {
     refresh();
 }
 
-/// Ask Windows which local address would send an Internet packet. UDP connect
-/// selects a route without sending traffic or depending on a DNS resolver.
-fn network() -> Option<std::net::IpAddr> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("192.0.2.1:9").ok()?;
-    socket.local_addr().ok().map(|a| a.ip())
+/// Query the routing table without opening a wildcard UDP socket.
+fn network() -> Option<(u32, u32)> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestInterface, GetBestRoute2};
+    let ip = [192, 0, 2, 1];
+    let dest = crate::wg::sockaddr_v4(ip.into(), 0);
+    let mut index = 0;
+    let mut route = Default::default();
+    let mut source = Default::default();
+    unsafe {
+        if GetBestInterface(u32::from_ne_bytes(ip), &mut index) != 0 ||
+            GetBestRoute2(std::ptr::null(), index, std::ptr::null(), &dest, 0, &mut route, &mut source) != 0 {
+            return None;
+        }
+        Some((index, source.Ipv4.sin_addr.S_un.S_addr))
+    }
 }
 
 /// The only worker allowed to replace the adapter. Restore filtering before
@@ -320,7 +330,7 @@ fn spawn(f: impl FnOnce() + Send + 'static) {
     std::thread::spawn(f);
 }
 
-fn toggle(exe: String) {
+pub(crate) fn toggle(exe: String) {
     match app::toggle(&exe) {
         Ok(true) => {
             log::log(&format!("{exe}: into the tunnel"));
@@ -391,15 +401,15 @@ fn open_report() {
     let path = state::dir().join("report.txt");
     if std::fs::write(&path, text.replace('\n', "\r\n")).is_ok() {
         unsafe {
-            ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide("notepad.exe").as_ptr(), wide(&path.to_string_lossy()).as_ptr(), std::ptr::null(), SW_SHOWNORMAL)
+            ShellExecuteW(std::ptr::null_mut(), wide("open").as_ptr(), wide(&crate::setup::system32("notepad.exe")).as_ptr(), wide(&path.to_string_lossy()).as_ptr(), std::ptr::null(), SW_SHOWNORMAL)
         };
     }
 }
 
-fn show_menu(hwnd: HWND) {
+pub(crate) fn show_menu(hwnd: HWND, more: bool) {
     let s = shared();
-    let tunneled = state::apps();
-    let windows: Vec<String> = procs::window_apps().into_iter().filter(|a| !tunneled.contains(a)).collect();
+    let [tunneled, running] = crate::programs::lists();
+    let windows = running.iter().map(|r| r.exe.clone()).collect();
     let (_, tip) = look();
     let mut status = tip.lines().next().unwrap_or("").to_string();
     if let Some(tn) = s.tunnel.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
@@ -410,21 +420,23 @@ fn show_menu(hwnd: HWND) {
         let menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&status).as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        if tunneled.is_empty() {
-            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("No programs in the tunnel", "Tünelde program yok")).as_ptr());
-        } else {
-            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("In the tunnel (click to remove):", "Tünelde (çıkarmak için tıkla):")).as_ptr());
+        if !more {
+            if tunneled.is_empty() {
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("No programs in the tunnel", "Tünelde program yok")).as_ptr());
+            } else {
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("In the tunnel (click to remove):", "Tünelde (çıkarmak için tıkla):")).as_ptr());
+            }
+            for (i, a) in tunneled.iter().enumerate() {
+                AppendMenuW(menu, MF_STRING | MF_CHECKED, ID_REMOVE + i, wide(&a.label.replace('&', "&&")).as_ptr());
+            }
+            let add = CreatePopupMenu();
+            for (i, a) in running.iter().enumerate().take(300) {
+                AppendMenuW(add, MF_STRING, ID_ADD + i, wide(&a.label.replace('&', "&&")).as_ptr());
+            }
+            AppendMenuW(menu, MF_POPUP, add as usize, wide(t("Route a running program", "Çalışan bir programı tünele al")).as_ptr());
+            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("Active window: Ctrl+Alt+V", "Etkin pencere: Ctrl+Alt+V")).as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         }
-        for (i, a) in tunneled.iter().enumerate() {
-            AppendMenuW(menu, MF_STRING | MF_CHECKED, ID_REMOVE + i, wide(a).as_ptr());
-        }
-        let add = CreatePopupMenu();
-        for (i, a) in windows.iter().enumerate().take(300) {
-            AppendMenuW(add, MF_STRING, ID_ADD + i, wide(a).as_ptr());
-        }
-        AppendMenuW(menu, MF_POPUP, add as usize, wide(t("Route a running program", "Çalışan bir programı tünele al")).as_ptr());
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("Active window: Ctrl+Alt+V", "Etkin pencere: Ctrl+Alt+V")).as_ptr());
-        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(menu, MF_STRING, ID_PAIR_CLIPBOARD, wide(t("Pair with my server (code from clipboard)", "Sunucumla eşleştir (kod panoda)")).as_ptr());
         AppendMenuW(menu, MF_STRING, ID_WARP, wide(t("Use Cloudflare WARP (no server needed)", "Cloudflare WARP kullan (sunucu gerekmez)")).as_ptr());
         AppendMenuW(menu, MF_STRING, ID_OFF, wide(t("Route all programs directly", "Tüm programları doğrudan bağla")).as_ptr());
@@ -490,8 +502,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_TRAY => {
             let ev = (lp & 0xffff) as u32;
-            if ev == WM_RBUTTONUP || ev == WM_LBUTTONUP || ev == WM_CONTEXTMENU {
-                show_menu(hwnd);
+            if ev == WM_LBUTTONUP {
+                crate::window::show(hwnd);
+            } else if ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU {
+                show_menu(hwnd, false);
             }
             0
         }
@@ -508,6 +522,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_RELOAD => {
             RECONNECT.store(true, Ordering::Release);
+            0
+        }
+        WM_PRESENT => {
+            crate::window::show(hwnd);
             0
         }
         WM_REFRESH => {
@@ -537,13 +555,44 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
-pub fn run() -> Result<(), String> {
+pub fn present() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, AllowSetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let hwnd = FindWindowW(wide(CLASS).as_ptr(), std::ptr::null());
+        if hwnd.is_null() { return false; }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        AllowSetForegroundWindow(pid);
+        PostMessageW(hwnd, WM_PRESENT, 0, 0) != 0
+    }
+}
+
+pub fn wait_present() -> Result<(), String> {
+    for _ in 0..80 {
+        if present() { return Ok(()); }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(t("Could not open Sideroute. Try again from Start.", "Sideroute açılamadı. Başlat menüsünden tekrar dene.").into())
+}
+
+pub(crate) fn status() -> String {
+    let health = shared().health.lock().unwrap_or_else(|p| p.into_inner()).0;
+    match health {
+        Health::Connected => t1("Connected · {}", "Bağlı · {}", &via()),
+        Health::Connecting => t("Connecting…", "Bağlanıyor…").into(),
+        Health::NoAnswer => t("No response · Retrying…", "Yanıt yok · Tekrar deneniyor…").into(),
+        Health::NotPaired => t("Choose a connection under More", "Diğer menüsünden bir bağlantı seç").into(),
+        Health::Error => t("Check More → Troubleshooting report", "Diğer → Sorun giderme raporuna bak").into(),
+    }
+}
+
+pub fn run(open: bool) -> Result<(), String> {
     let mutex_name = wide("Global\\SiderouteTray");
     // Deliberately hold this handle until process exit, across all sessions.
     let instance = unsafe { CreateMutexW(std::ptr::null(), 0, mutex_name.as_ptr()) };
     if instance.is_null() { return Err(std::io::Error::last_os_error().to_string()); }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return Ok(()); // already running
+        return if open { wait_present() } else { Ok(()) };
     }
     log::init();
     log::log(&format!("Sideroute {} starting", env!("CARGO_PKG_VERSION")));
@@ -573,7 +622,13 @@ pub fn run() -> Result<(), String> {
         return Err("cannot create the tray window".into());
     }
     shared().hwnd.store(hwnd, Ordering::SeqCst);
+    // Allow only this parameterless activation request across the UAC boundary.
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilterEx, MSGFLT_ALLOW};
+        ChangeWindowMessageFilterEx(hwnd, WM_PRESENT, MSGFLT_ALLOW, std::ptr::null_mut());
+    }
     update_icon(hwnd, true);
+    if open { crate::window::show(hwnd); }
     if unsafe { RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V' as u32) } == 0 {
         log::log("hotkey Ctrl+Alt+V is taken");
         notify("Sideroute", t("Ctrl+Alt+V is taken by another program; use the tray menu instead.",
@@ -597,6 +652,7 @@ pub fn run() -> Result<(), String> {
     let mut msg: MSG = unsafe { std::mem::zeroed() };
     while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
         unsafe {
+            if crate::window::dialog(&msg) { continue; }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

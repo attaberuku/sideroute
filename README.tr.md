@@ -45,7 +45,7 @@ Tünelin çıkış noktası iki yerden biri olabilir:
   - Yerel ağ adresleri (yazıcı, NAS) yerelde kalır.
 - **Güvenli eşleştirme.** Anahtarlar cihazında üretilir, özel anahtar cihazdan hiç çıkmaz.
   Eşleştirme kodu sunucunun sertifikasını sabitler.
-- **Sistemine uyar.** Windows'ta bildirim alanı simgesi ve kısayol. Linux’ta uygulama penceresi ve
+- **Sistemine uyar.** Windows'ta uygulama penceresi, simge ve kısayol. Linux’ta uygulama penceresi ve
   sistem tepsisi, KDE Plasma’da ayrıca pencere menüsü ve kısayol.
 - **Küçük ve açık.** Rust ile yazıldı, WireGuard üzerine kurulu, MIT / Apache-2.0 çift lisanslı.
 
@@ -59,8 +59,8 @@ Tünelin çıkış noktası iki yerden biri olabilir:
 
 Sonra:
 
-- **Windows:** bir programdayken **`Ctrl+Alt+V`**'ye bas ya da simgenin menüsünden *Çalışan bir
-  programı tünele al*'ı seç.
+- **Windows:** **Bitir**’i seç. Sideroute’ta çalışan programı bul ve **Kapalı**’ya tıklayarak
+  tüneli aç. Doğrudan bağlantıya dönmek için **Açık**’a tıkla.
 - **KDE Plasma:** **`Meta+Alt+V`**'ye bas ya da başlık çubuğuna sağ tıkla → *Route through
   Sideroute*.
 - **Herhangi bir Linux masaüstü:** Uygulamalar menüsünden **Sideroute**’u aç → *Çalışan bir programı tünele al*. Programı kaydetmek için işaretle. Doğrudan bağlantı için işareti kaldır.
@@ -116,11 +116,14 @@ flowchart LR
 
 ### Windows
 
+- Başlat’tan **Sideroute**’u aç veya bildirim alanındaki simgesine sol tıkla. Pencerede
+  bağlantı durumu, kayıtlı programlar ve açık programlarda arama kutusu var. Pencereyi
+  kapatsan da Sideroute çalışır. Bağlantı ayarları, sorun giderme, güncelleme ve çıkış **Diğer** menüsünde.
 - **Ctrl+Alt+V**, etkin penceredeki programı tünele alır ya da geri çıkarır. Bir bildirim bunu
   onaylar.
 - **Simge:** boştayken gri, tünelde program varken yeşil, tünelde sorun varken turuncu. Üzerine
   gelince tüneldeki programları listeler.
-- **Menü:**
+- **Sağ tık menüsü:**
   - durum satırı ve trafik;
   - tüneldeki programlar (çıkarmak için tıkla);
   - *Çalışan bir programı tünele al*;
@@ -130,7 +133,11 @@ flowchart LR
   - *Çık*. Çıkınca tüm programlar doğrudan bağlantıya döner.
 - Seçim **aynı .exe adına sahip tüm işlemleri** kapsar. Seçimler ve algılanan yardımcı programlar
   hatırlanır. Yeni açılan bir yardımcı program algılanana kadar doğrudan bağlanabilir. Kısa ömürlü
-  işlemler gözden kaçabilir. Ortak yardımcı program adları başka uygulamaları da etkileyebilir.
+  işlemler gözden kaçabilir. ProxiFyre 2.6.4 yardımcıları tam dosya yolunu içeren yollarla
+  eşleştirir. Aynı yoldaki yardımcıyı kullanan tüm programlar etkilenir. Güncellemeden sonra
+  önceden adıyla kaydedilen yardımcıların yeniden algılanması gerekir.
+- WireGuardNT bir UDP bağlantı noktası kullanır. Kurulum Windows Güvenlik Duvarı’nda kurulu
+  Sideroute için dışarıdan başlatılan UDP trafiğini engeller. Kaldırma işlemi bu kuralı siler.
 - Kurulum internet erişimi gerektirir. ProxiFyre eksikse 2.6.4 sürümü GitHub’dan indirilir ve
   çalıştırılmadan önce SHA-256 değeri doğrulanır. GitHub engelliyse bu sürümü ayrıca kurup
   kurulumu yeniden çalıştır. Güncelleme varsayılan olarak eşleştirmeyi korur.
@@ -265,11 +272,13 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
     kontrol edilir, süreç numaraları da çağıran kullanıcıya ait olmalıdır.
   - Windows'ta tepsi uygulaması zamanlanmış bir görevle yönetici olarak çalışır.
 - **Kill switch.**
-  - Tüneldeki trafik yalnızca tünelden çıkabilir.
+  - Linux’ta tüneldeki trafik yalnızca tünelden çıkabilir.
   - Windows’ta ProxiFyre filtreleme yaparken simge uygulaması veya tünel durursa yönlendirilen
-    bağlantılar kesilir. *Çık* doğrudan bağlantıyı geri getirir. Açılışta filtreleme başlamadan önce,
-    filtre yeniden başlarken, mevcut IPv6 oturumlarında, tanımlanamayan işlemlerde ve parçalanmış
-    IPv6 paketlerinde bu koruma yoktur. [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md)
+    bağlantılar kesilir. *Çık* doğrudan bağlantıyı geri getirir. Oturum açarken filtre başlamadan önce,
+    seçim değişince filtre yeniden başlarken veya ProxiFyre çöktükten sonra düzelene kadar seçilen
+    programlar **doğrudan bağlanabilir**. IPv4 TCP bağlantılarını yenilemek gönderilmiş verileri geri
+    alamaz. Mevcut IPv6 oturumlarında, tanımlanamayan işlemlerde ve parçalanmış IPv6 paketlerinde
+    bu koruma yoktur. [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md)
     normal IPv6 bağlantılarını engeller ve seçilen uygulamalar IPv4’e dönebilir.
 - **DNS.**
   - Linux'ta tüneldeki bir uygulamanın kendi gönderdiği DNS sorguları tünelden gider.

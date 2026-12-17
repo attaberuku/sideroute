@@ -216,6 +216,21 @@ pub fn is_system_helper(exe: &str) -> bool {
         || !allowed(exe)
 }
 
+// ProxiFyre 2.6.4 matches entries containing a backslash against the
+// full image path. Never fall back to a bare updater name.
+pub fn helper_path(path: &str) -> bool {
+    let p = std::path::Path::new(path);
+    p.is_absolute() && path.as_bytes().get(1..3) == Some(b":\\") &&
+        p.file_name().and_then(|n| n.to_str()).is_some_and(|n| !is_system_helper(&n.to_lowercase()))
+}
+
+pub fn helpers(exe: &str) -> Vec<String> {
+    descendants(exe).into_iter().filter_map(|(pid, name)| {
+        let p = image_path(pid)?;
+        (helper_path(&p) && p.rsplit('\\').next()?.to_lowercase() == name).then_some(p)
+    }).collect()
+}
+
 /// Established internet TCP connections of these processes: (pid, remote address).
 pub fn tcp_connections(pids: &HashSet<u32>) -> Vec<(u32, std::net::SocketAddrV4)> {
     let mut size = 0u32;

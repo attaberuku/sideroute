@@ -96,12 +96,18 @@ fn read<T: serde::de::DeserializeOwned + Default>(name: &str) -> Result<T, Strin
 
 impl Routes {
     pub fn load() -> Result<Self, String> {
-        let routes: Self = if path("routes.json").try_exists().map_err(|e| e.to_string())? {
+        let mut routes: Self = if path("routes.json").try_exists().map_err(|e| e.to_string())? {
             read("routes.json")?
         } else {
             Self { apps: read("apps.json")?, related: read("related.json")? }
         };
-        if routes.names().iter().any(|a| !crate::procs::allowed(a)) {
+        // Older releases stored only helper basenames. Rediscover those from
+        // live process trees instead of routing every Update.exe on the PC.
+        for paths in routes.related.values_mut() {
+            paths.retain(|p| !crate::procs::allowed(p));
+        }
+        if routes.apps.iter().any(|a| !crate::procs::allowed(a)) ||
+            routes.related.values().flatten().any(|p| !crate::procs::helper_path(p)) {
             return Err(crate::i18n::t("Invalid program list. Choose Route all programs directly to reset it.",
                                       "Program listesi geçersiz. Sıfırlamak için Tüm programları doğrudan bağla seçeneğini kullan.").into());
         }

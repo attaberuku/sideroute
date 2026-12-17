@@ -70,6 +70,7 @@ fn wide(s: &str) -> Vec<u16> {
 
 fn run_hidden(prog: &str, args: &[&str]) -> Result<String, String> {
     let out = Command::new(prog)
+        .current_dir(system32(""))
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -127,12 +128,23 @@ fn install_filter() -> Result<(), String> {
             "--max-time", "120", "-o", &setup.to_string_lossy(), URL])
             .map_err(|_| t("Could not download ProxiFyre. Check access to GitHub or install ProxiFyre 2.6.4 first, then retry.",
                            "ProxiFyre indirilemedi. GitHub erişimini kontrol et veya önce ProxiFyre 2.6.4 kurup tekrar dene.").to_string())?;
-        let bytes = std::fs::read(&setup).map_err(|e| e.to_string())?;
+        use std::os::windows::fs::OpenOptionsExt;
+        // Deny writers and deletion from verification through CreateProcess.
+        let mut image = std::fs::File::options().read(true).share_mode(1).open(&setup).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut image, &mut bytes).map_err(|e| e.to_string())?;
         if format!("{:x}", Sha256::digest(bytes)) != SHA {
             return Err(t("ProxiFyre checksum mismatch. Download the latest Sideroute setup and try again.",
                          "ProxiFyre doğrulanamadı. En güncel Sideroute kurulumunu indirip tekrar dene.").into());
         }
-        let status = Command::new(&setup).args(["/quiet", "/norestart"]).status().map_err(|e| format!("ProxiFyre: {e}"))?;
+        let shortcut = std::env::var_os("PUBLIC").map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Users\Public")).join(r"Desktop\ProxiFyre.lnk");
+        let existed = shortcut.try_exists().map_err(|e| e.to_string())?;
+        let status = Command::new(&setup).current_dir(install_dir()).args(["/quiet", "/norestart"]).status().map_err(|e| format!("ProxiFyre: {e}"))?;
+        drop(image);
+        if !existed && shortcut.exists() {
+            std::fs::remove_file(shortcut).map_err(|e| format!("ProxiFyre shortcut: {e}"))?;
+        }
         if !(status.success() || status.code() == Some(3010)) || !redirect::installed() {
             return Err(format!("{} ({:?})", t("Restart Windows, then install ProxiFyre and retry.",
                 "Windows'u yeniden başlat, ProxiFyre kurup tekrar dene."), status.code()));
@@ -141,6 +153,26 @@ fn install_filter() -> Result<(), String> {
     })();
     let _ = std::fs::remove_file(setup);
     result
+}
+
+// WireGuardNT binds an ephemeral UDP port on both wildcard addresses
+// in our process. Its API has no local-address option. Block unsolicited
+// inbound traffic explicitly; replies to outbound flows remain stateful.
+fn firewall(install: bool) -> Result<(), String> {
+    let exe = installed_exe().to_string_lossy().replace('\'', "''");
+    let script = format!(r#"
+$ErrorActionPreference='Stop'
+$name='Sideroute-WireGuard-Inbound-UDP'
+$exe='{exe}'
+$rule=Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
+if ($rule) {{
+    if (($rule | Get-NetFirewallApplicationFilter).Program -ne $exe) {{ throw 'Unexpected Sideroute firewall rule' }}
+    $rule | Remove-NetFirewallRule
+}}
+if (${install}) {{
+    New-NetFirewallRule -Name $name -DisplayName 'Sideroute (UDP)' -Program $exe -Direction Inbound -Protocol UDP -Action Block -Profile Any | Out-Null
+}}"#);
+    run_hidden(&system32(r"WindowsPowerShell\v1.0\powershell.exe"), &["-NoProfile","-NonInteractive","-Command",&script]).map(|_| ())
 }
 
 fn xml_escape(s: &str) -> String {
@@ -178,7 +210,7 @@ fn register_task(autostart: bool) -> Result<(), String> {
     <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>
     <Priority>7</Priority>
   </Settings>
-  <Actions Context="Author"><Exec><Command>{}</Command></Exec></Actions>
+  <Actions Context="Author"><Exec><Command>{}</Command><Arguments>tray</Arguments></Exec></Actions>
 </Task>
 "#,
         xml_escape(&exe)
@@ -265,7 +297,7 @@ fn migrate_legacy() {
     let _ = run_hidden(&system32("schtasks.exe"), &["/End", "/TN", "app-tunnel"]);
     let _ = run_hidden(&system32("schtasks.exe"), &["/Delete", "/TN", "app-tunnel", "/F"]);
     let new_data = state::dir();
-    if old_data.exists() && !new_data.join("client.json").exists() {
+    if crate::protection::trusted(&old_data) && !new_data.join("client.json").exists() {
         let _ = std::fs::create_dir_all(&new_data);
         let mut copied = true;
         for f in ["client.json", "private.key", "warp.json", "apps.json", "related.json"] {
@@ -357,11 +389,7 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
     step(1, t("Preparing...", "Hazırlanıyor..."));
 
     let data = state::dir();
-    std::fs::create_dir_all(&data).map_err(|e| format!("{}: {e}", data.display()))?;
-    // only SYSTEM and Administrators may read the keys (SIDs, so it works in any language);
-    // done before pairing creates the private key, so the key inherits it
-    run_hidden(&system32("icacls.exe"), &[&data.to_string_lossy(), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])?;
-
+    crate::protection::ensure_data()?;
     migrate_legacy();
     // pairing next: a wrong code should not leave a half-done installation behind
     step(2, t("Connecting...", "Bağlanılıyor..."));
@@ -404,6 +432,7 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
     }
 
     step(5, t("Setting up the start at logon...", "Açılışta başlatma ayarlanıyor..."));
+    firewall(true)?;
     register_task(opts.autostart)?;
     create_shortcut()?;
     register_uninstall()?;
@@ -418,6 +447,7 @@ pub fn uninstall(purge: bool) -> Result<(), String> {
     stop_running()?;
     if state::dir().exists() { app::off()?; }
     let _ = run_hidden(&system32("schtasks.exe"), &["/Delete", "/TN", TASK, "/F"]);
+    firewall(false)?;
     let _ = std::fs::remove_file(start_menu_shortcut());
     let key = wide(UNINSTALL_KEY);
     unsafe { RegDeleteTreeW(HKEY_LOCAL_MACHINE, key.as_ptr()) };

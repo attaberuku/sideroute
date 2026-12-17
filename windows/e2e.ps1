@@ -61,13 +61,19 @@ function Assert-LateHelper {
         Assert-Trace $probe off
         $parent = Start-Process "$dir\SrParent.exe" -WorkingDirectory $dir -ArgumentList '/d /c SrHelper.exe -n 90 127.0.0.1' -PassThru
         Wait-Until 'new helper discovered' {
-            (Get-Content -Raw "$data\routes.json" | ConvertFrom-Json).related.'srparent.exe' -contains 'srhelper.exe'
+            (Get-Content -Raw "$data\routes.json" | ConvertFrom-Json).related.'srparent.exe' -contains "$dir\SrHelper.exe"
         }
         Wait-Until 'filter applied' {
             (Test-FilterReady) -and
             (Select-String -SimpleMatch -Quiet 'srhelper.exe' "$pf\app-config.json")
         }
-        Assert-Trace $probe on
+        # Same basename in another directory must stay direct. Replace the
+        # helper with our HTTPS probe at the exact remembered path.
+        Assert-Trace $probe off
+        Get-Process SrHelper | Where-Object Path -eq "$dir\SrHelper.exe" | Stop-Process
+        if (!$parent.WaitForExit(5000)) { throw 'Helper did not stop' }
+        Copy-Item $direct "$dir\SrHelper.exe" -Force
+        Assert-Trace "$dir\SrHelper.exe" on
         Assert-Trace $selected on
         Invoke-App $app 'toggle SrParent.exe'
         Assert-Trace $probe off
@@ -90,6 +96,9 @@ try {
     Assert-Trace $direct off
     Invoke-App $Setup 'setup --quiet --warp'
     Assert-Ready
+    if (Test-Path "$env:PUBLIC\Desktop\ProxiFyre.lnk") { throw 'Unexpected ProxiFyre shortcut' }
+    $rule = Get-NetFirewallRule -Name Sideroute-WireGuard-Inbound-UDP
+    if ($rule.Action -ne 'Block' -or $rule.Direction -ne 'Inbound') { throw 'Unexpected firewall action' }
     $probe = & $direct -q -4 --socks5 127.0.0.1:40871 -fsS --max-time 20 https://www.cloudflare.com/cdn-cgi/trace
     if ($LASTEXITCODE -or $probe -notcontains 'warp=on') { throw 'SOCKS tunnel failed' }
     Write-Host 'SOCKS tunnel OK'
@@ -106,7 +115,7 @@ try {
         throw 'Stale redirect after deselection'
     }
     # Exercise backup/restore in the same registration as the clean-install path.
-    Set-Content -Path "$pf\app-config.json" -Value '{"proxies":[{"appNames":["unused.exe"],"socks5ProxyEndpoint":"127.0.0.1:1080"}]}'
+    Set-Content -Path "$pf\app-config.json" -Value '{"proxies":[{"appNames":["unused.exe"],"socks5ProxyEndpoint":"127.0.0.1:40871"}]}'
     $previous = (Get-FileHash "$pf\app-config.json").Hash
     Invoke-App $app 'toggle SrPicked.exe'
     Assert-Trace $selected on
@@ -167,6 +176,7 @@ try {
     Remove-Item $selected
 }
 Wait-Until 'uninstall' {
+    !(Get-NetFirewallRule -Name Sideroute-WireGuard-Inbound-UDP -ErrorAction SilentlyContinue) -and
     !(Test-Path $bin) -and !(Test-Path $data) -and
     !(Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Sideroute.lnk") -and
     !(Test-Path 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Sideroute') -and
