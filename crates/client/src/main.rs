@@ -3,7 +3,7 @@
 //! ```text
 //! sideroute toggle <PID|NAME>   move an app into the tunnel, or back out
 //! sideroute run <COMMAND...>    start a program inside the tunnel
-//! sideroute status              tunnel state and tunneled apps
+//! sideroute status [--verbose]  tunnel state, apps and live connections
 //! sideroute off                 move every app back out and stop the tunnel
 //! sideroute pair [CODE|warp]    pair with a server, or use Cloudflare WARP (asks for the sudo password)
 //! sideroute daemon              session D-Bus service (started on demand by D-Bus/systemd)
@@ -15,7 +15,7 @@
 
 mod apps;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
@@ -93,50 +93,6 @@ fn all_pids() -> Vec<u32> {
         .unwrap_or_default()
 }
 
-/// All processes of the app that owns `pid`: walk up to the topmost process of the app (stopping
-/// at the user's systemd), take all its descendants, then every other process in the app cgroups
-/// those live in. Browsers (Chromium, Brave, ...) run helpers such as the network service in
-/// cgroups of their own.
-fn app_processes(pid: u32) -> Vec<u32> {
-    let root = app_root();
-    let me = uid();
-    let in_apps = |p: u32| fs::metadata(format!("/proc/{p}")).is_ok_and(|m| m.uid() == me) && cgroup_of(p).map(|c| c.starts_with(&root)).unwrap_or(false);
-    let parents: HashMap<u32, u32> = all_pids().into_iter().filter_map(|p| Some((p, parent(p)?))).collect();
-
-    let mut top = pid;
-    while let Some(&pp) = parents.get(&top) {
-        if pp <= 1 || !in_apps(pp) || cgroup_of(pp) != cgroup_of(top) || matches!(comm(pp).as_str(), "systemd" | "plasmashell" | "gnome-shell" | "klauncher" | "kdeinit5" | "konsole" | "bash" | "zsh" | "fish") {
-            break;
-        }
-        top = pp;
-    }
-    let mut set: HashSet<u32> = HashSet::from([top]);
-    loop {
-        let before = set.len();
-        for (&p, pp) in &parents {
-            if set.contains(pp) {
-                set.insert(p);
-            }
-        }
-        if set.len() == before {
-            break;
-        }
-    }
-    let cgroups: HashSet<String> = set
-        .iter()
-        .filter_map(|&p| cgroup_of(p).ok())
-        .filter(|c| c.starts_with(&root) && !c.ends_with(HOLDER))
-        .collect();
-    for c in &cgroups {
-        if !procs(c).iter().any(|&p| matches!(comm(p).as_str(), "konsole" | "bash" | "fish" | "zsh" | "gnome-terminal-" | "kitty")) {
-            set.extend(procs(c));
-        }
-    }
-    let mut v: Vec<u32> = set.into_iter().filter(|&p| in_apps(p)).collect();
-    v.sort_unstable();
-    v
-}
-
 /// Processes currently in the tunnel slice (excluding the holder).
 fn tunneled() -> Vec<u32> {
     fn walk(dir: &Path, out: &mut Vec<u32>) {
@@ -197,11 +153,11 @@ impl Service {
         helper(&["up"]).map(|_| ())
     }
 
-    async fn move_to(&self, pids: &[u32], slice: &str, name: &str) -> zbus::Result<String> {
-        let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let clean: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    async fn move_to(&self, pids: &[u32], slice: &str, name: &str, id: &str) -> zbus::Result<String> {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let clean: String = name.chars().take(160).map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_') { c } else { '_' }).collect();
         let tunnel = slice == SLICE;
-        let unit = format!("{}-{clean}-{ms}.scope", if tunnel { "tunnel" } else { "direct" });
+        let unit = format!("app-{clean}-{}x{nonce}.scope", apps::tag(id));
         let description = format!("{name} ({})", if tunnel { "Sideroute" } else { "direct" });
         let props: Vec<(&str, Value)> = vec![
             ("PIDs", Value::from(pids.to_vec())),
@@ -232,19 +188,18 @@ impl Service {
     }
 
     async fn apply(&mut self, app: &apps::App, enable: bool) -> Result<(), String> {
-        let source = cgroup_of(app.pid)?;
-        let mut pids = app_processes(app.pid);
-        if !pids.contains(&app.pid) || apps::identity(app.pid).is_none_or(|(id, _)| id != app.id) {
-            return Err("program exited".into());
-        }
-        let dedicated = source.ends_with(".scope") && procs(&source).iter().all(|p| pids.contains(p));
-        let unit = self.move_to(&pids, if enable { SLICE } else { "app.slice" }, &app.name)
+        let source = &app.scope;
+        let mut pids: Vec<_> = app.pids.iter().copied().filter(|p| cgroup_of(*p).as_ref()==Ok(source)).collect();
+        if pids.is_empty() {return Ok(())}
+        let dedicated = source.ends_with(".scope") && procs(source).iter().all(|p| pids.contains(p));
+        let name = app.desktop.as_deref().or_else(||app.id.strip_prefix("desktop:")).unwrap_or(&app.name);
+        let unit = self.move_to(&pids, if enable { SLICE } else { "app.slice" }, name, &app.id)
             .await.map_err(|e| e.to_string())?;
         // A browser can fork (and reparent) a helper between the process
         // snapshot and the move. Drain only the original, dedicated scope.
         if dedicated {
             for _ in 0..4 {
-                let late: Vec<_> = procs(&source).into_iter()
+                let late: Vec<_> = procs(source).into_iter()
                     .filter(|p| fs::metadata(format!("/proc/{p}")).is_ok_and(|m| m.uid() == uid()))
                     .collect();
                 if late.is_empty() { break; }
@@ -273,15 +228,15 @@ impl Service {
             choices.remove(id);
         }
         apps::save(&choices)?;
+        let mut result=Ok(());
         for app in instances {
-            if app.routed != enable { self.apply(&app, enable).await?; }
+            if app.routed != enable { result=result.and(self.apply(&app,enable).await); }
         }
-        Ok(())
+        result
     }
 
     async fn toggle_pid(&mut self, pid: u32) -> Result<&'static str, String> {
-        let scope = cgroup_of(pid)?;
-        let app = apps::running().into_iter().find(|a| cgroup_of(a.pid).is_ok_and(|s| s == scope))
+        let app = apps::running().into_iter().find(|a| a.pids.contains(&pid))
             .ok_or("unsupported program or session process")?;
         self.change(&app.id, !app.routed).await?;
         let (title, body, icon, result) = if app.routed {
@@ -385,8 +340,11 @@ impl Service {
         for p in pids {
             if let Ok(cg) = cgroup_of(p) { groups.entry(cg).or_default().push(p); }
         }
-        for pids in groups.into_values() {
-            if let Err(e) = self.move_to(&pids, "app.slice", &comm(pids[0])).await {
+        let apps=apps::running();
+        for (group,pids) in groups {
+            let app=apps.iter().find(|a|a.scope==group);
+            let name=comm(pids[0]);
+            if let Err(e) = self.move_to(&pids, "app.slice", app.and_then(|a|a.desktop.as_deref()).unwrap_or(&name),app.map(|a|a.id.as_str()).unwrap_or(&name)).await {
                 return format!("error: {e}");
             }
             Self::kill_sockets(&pids);
@@ -428,6 +386,7 @@ fn find_pid(arg: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("no running app named '{arg}' (process names: see `ps -u $USER -o comm=`)"))
 }
 
+mod details;
 fn status() -> Result<(), String> {
     match helper(&["status"]) {
         Ok(s) => println!("{s}"),
@@ -568,7 +527,7 @@ fn usage() -> ExitCode {
         "usage: sideroute <command>\n\n\
          \x20 toggle <PID|NAME>   move a running app into the tunnel, or back out\n\
          \x20 run <COMMAND...>    start a program inside the tunnel\n\
-         \x20 status              tunnel state and tunneled apps\n\x20 report              private troubleshooting report\n\x20 uninstall           remove the client and pairing\n\
+         \x20 status [--verbose]  tunnel state, apps and live connections\n\x20 report              private troubleshooting report\n\x20 uninstall           remove the client and pairing\n\
          \x20 off                 move every app back out and stop the tunnel\n\
          \x20 pair [CODE|warp]    pair with your server, or use Cloudflare WARP (no server)\n\
          \x20 daemon              D-Bus service (started automatically)"
@@ -611,6 +570,7 @@ fn main() -> ExitCode {
             Ok(r) => Err(r),
             Err(e) => Err(e),
         },
+        Some("status") if args.get(2).is_some_and(|v|v=="--verbose") => details::show(),
         Some("status") => status(),
         Some("desktop-state") => desktop_state(),
         Some("report") => report(),
