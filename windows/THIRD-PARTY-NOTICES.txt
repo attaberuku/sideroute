@@ -16,3 +16,13 @@ Windows Packet Filter (installed by the ProxiFyre setup)
 
 Microsoft Visual C++ Redistributable (installed by the ProxiFyre setup)
   Microsoft Software License Terms
+
+Interface artwork and fonts
+
+  The Sideroute mark, tunnel illustration, tray variants and line icons are
+  original project artwork under MIT OR Apache-2.0. The neutral sample icons
+  in the documentation screenshots (Calendar, Music, Notes, Photos and Reader)
+  are original artwork under the same terms. No third-party icon pack is used.
+
+  Windows supplies Segoe UI and Consolas. Linux supplies the desktop and
+  fixed-width fonts through Qt. No font files are distributed with Sideroute.

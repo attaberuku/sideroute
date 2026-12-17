@@ -19,6 +19,11 @@
 
 <p align="center"><a href="README.tr.md">Türkçe</a> · <a href="#quick-start">Quick start</a> · <a href="#faq">FAQ</a> · <a href="docs/PROTOCOL.md">Protocol</a></p>
 
+<p align="center">
+  <img src="docs/images/windows-main-light-en.png" width="44%" alt="Sideroute on Windows with the VPN on for Reader only">
+  <img src="docs/images/linux-main-dark-en.png" width="44%" alt="Sideroute on Linux with Reader selected and four apps connecting directly">
+</p>
+
 ---
 
 ## Quick start
@@ -27,9 +32,16 @@ Start with free Cloudflare WARP. You don’t need a server.
 You can also [set up your own server](#your-server).
 
 **Windows 10/11** — Download and run [SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest/download/SiderouteSetup.exe).
-Click **Install** for WARP, then **Finish**. Open the app you want to use with the VPN.
-In the Sideroute window, find it under **Other running apps** and click **Off** next to it.
-Click **On** to switch back to your normal connection. As a shortcut, press **Ctrl+Alt+V** in the app.
+Choose **Install** for WARP, then **Open Sideroute**. Open the app you want to use with the VPN.
+In Sideroute, turn on its switch under **Running apps**. To return to your normal connection,
+turn it off under **Using Sideroute**. You can also press **Ctrl+Alt+V** in the app.
+
+<details>
+<summary>Windows setup screen</summary>
+
+<img src="docs/images/windows-setup-light-en.png" width="480" alt="Setup defaults to free WARP. Advanced options lets you choose your own server.">
+
+</details>
 
 **Linux** — Open a terminal as your regular user. Run this command and enter your password
 when prompted. The installer sets up WARP automatically.
@@ -38,9 +50,11 @@ when prompted. The installer sets up WARP automatically.
 curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh | bash
 ```
 
-1. Open the app you want to use with the VPN, then open **Sideroute** from your applications menu.
-2. Check the app under **Other running apps**. You can type its name in **Find an app…**.
-3. Sideroute saves your choice and moves the app to **Using Sideroute**. Uncheck it to switch back to your normal connection.
+1. Open the app you want to use with the VPN. If **Sideroute** didn’t open automatically, start it from your applications menu.
+2. Turn on its switch under **Running apps**. Press **Ctrl+F** and type the name to find it.
+3. Sideroute saves your choice. Turn off the switch under **Using Sideroute** to go back to your normal connection.
+
+On either system, press **Tab** to reach a list, use the arrow keys to pick an app and press **Space** to change its switch.
 
 On KDE Plasma 6, you can also press **Meta+Alt+V** in the app or right-click its title bar and choose
 *Toggle Sideroute for this app*.
@@ -106,7 +120,7 @@ flowchart LR
 
 You can switch any time:
 
-- **Windows:** use the tray menu (*Use Cloudflare WARP* / *Pair with my server*).
+- **Windows:** open **Advanced options** → **Use Cloudflare WARP** or **Pair with my server…**. Paste the pairing code and choose **Pair**. You can also choose your server during setup.
 - **Linux:** open Sideroute → *Advanced options* → *Use Cloudflare WARP* or *Pair with my server*. Paste your code and authorize the change in the desktop password prompt.
 
 ## Using it
@@ -117,15 +131,15 @@ You can switch any time:
   status, saved apps and a searchable list of open apps. Closing it keeps Sideroute
   running. **Details** shows the covered paths and processes. Live Internet IPv4 TCP
   routes are estimates by destination. Two apps talking to the same address and port
-  can be confused. UDP is not listed. **Details → More** contains connection settings,
+  can be confused. UDP is not listed. **Advanced options** contains connection settings,
   the troubleshooting report, updates and Quit.
 - **Ctrl+Alt+V** toggles the active window's app.
-- **Tray icon:** grey when idle, green while apps are tunneled, amber for a connection problem.
+- **Tray icon:** a grey dash when idle, an indigo arrow when routing apps and an orange exclamation mark for a connection problem.
 - **Right-click menu:**
   - the status line and traffic;
   - the apps in the tunnel (click one to remove it);
-  - *Route a running app*;
-  - WARP or pairing (copy the server's code, then choose *Pair with my server*);
+  - *Other running apps*;
+  - WARP or pairing (copy the server's code, then choose *Pair with my server (code from clipboard)*);
   - *Check for updates* checks GitHub on request and offers to open the download page. It never installs updates.
   - *Troubleshooting report*;
   - *Quit*. Quitting switches every app back to direct.
@@ -145,7 +159,9 @@ You can switch any time:
 - Setup needs Internet access. If ProxiFyre is missing, setup downloads version 2.6.4 from GitHub
   and verifies the pinned SHA-256 before starting it. If GitHub is blocked, install that version
   separately, then run setup again. Updates keep your current pairing by default.
-- To remove Sideroute, use Settings → Apps → Sideroute. ProxiFyre and Windows Packet Filter are
+- To remove Sideroute, use Settings → Apps → Sideroute.
+  Select **Also delete my pairing and keys** to forget this connection. Choose **Remove**.
+  ProxiFyre and Windows Packet Filter are
   shared components. Remove them separately if no other software uses them.
 
 From an administrator terminal, run `SiderouteSetup.exe setup --quiet [--warp | --code CODE] [--no-autostart]`.
@@ -153,7 +169,7 @@ Use `SiderouteSetup.exe uninstall --quiet --purge` to also delete keys and setti
 
 ### Linux
 
-Open **Sideroute** and check an app to use the VPN. Closing the window keeps your choices active.
+Open **Sideroute** and turn on the switch for an app. Closing the window keeps your choices active.
 If an app is missing, open it from the desktop menu first. On Plasma 6 you can also press
 **Meta+Alt+V** in the app.
 

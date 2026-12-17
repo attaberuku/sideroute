@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="504" height="104" viewBox="0 0 504 104">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2=".3">
+      <stop stop-color="#1d51cc"/>
+      <stop offset=".46" stop-color="#3649d9"/>
+      <stop offset="1" stop-color="#7537e0"/>
+    </linearGradient>
+    <linearGradient id="vault" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#bcbaff" stop-opacity=".15"/>
+    </linearGradient>
+    <linearGradient id="trail">
+      <stop stop-color="#b2e9ff" stop-opacity="0"/>
+      <stop offset=".7" stop-color="#c1f4ff"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".5" cy=".5" r=".5">
+      <stop stop-color="#88bfff" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#999bff" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="frame"><rect width="504" height="104" rx="14"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="504" height="104" fill="url(#sky)"/>
+    <ellipse cx="411" cy="70" rx="165" ry="102" fill="url(#light)"/>
+    <g stroke="url(#vault)" fill="none" stroke-linecap="round">
+      <path d="M277 110V77a120 120 0 0 1 240 0v33" opacity=".16"/>
+      <path d="M302 110V76a99 99 0 0 1 198 0v34" opacity=".22" stroke-width="1.5"/>
+      <path d="M325 108V73a81 81 0 0 1 162 0v35" opacity=".32" stroke-width="2"/>
+      <path d="M346 108V71a64 64 0 0 1 128 0v37" opacity=".46" stroke-width="2.5"/>
+      <path d="M364 108V70a49 49 0 0 1 98 0v38" opacity=".64" stroke-width="3.5"/>
+      <path d="M380 108V69a35 35 0 0 1 70 0v39" opacity=".85" stroke-width="5"/>
+    </g>
+    <path d="M227 103C335 103 317 65 404 65H430" fill="none" stroke="url(#trail)" stroke-width="12" opacity=".16"/>
+    <path d="M226 103C335 103 317 65 404 65H430" fill="none" stroke="url(#trail)" stroke-width="4"/>
+    <path d="m421 55 11 10-11 10" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke="#fff" stroke-width="4"/>
+    <g fill="#fff">
+      <circle cx="328" cy="45" r="2.5" opacity=".7"/>
+      <circle cx="280" cy="24" r="1.5" opacity=".45"/>
+      <circle cx="464" cy="17" r="1.8" opacity=".7"/>
+      <circle cx="486" cy="82" r="2" opacity=".65"/>
+      <circle cx="356" cy="91" r="1.6" opacity=".6"/>
+      <circle cx="304" cy="73" r="1" opacity=".55"/>
+    </g>
+  </g>
+</svg>

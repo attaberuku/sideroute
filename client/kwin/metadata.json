@@ -6,7 +6,7 @@
         "Authors": [{ "Name": "Sideroute contributors" }],
         "Version": "0.2.0",
         "License": "MIT OR Apache-2.0",
-        "Icon": "network-vpn",
+        "Icon": "sideroute",
         "Website": "https://github.com/attaberuku/sideroute"
     },
     "X-Plasma-API": "javascript",

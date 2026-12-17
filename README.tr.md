@@ -19,6 +19,11 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="#hızlı-başlangıç">Hızlı başlangıç</a> · <a href="#sss">SSS</a> · <a href="docs/PROTOCOL.md">Protokol</a></p>
 
+<p align="center">
+  <img src="docs/images/windows-main-dark-tr.png" width="44%" alt="Windows’ta Sideroute. Yalnızca Reader VPN kullanıyor.">
+  <img src="docs/images/linux-main-light-tr.png" width="44%" alt="Linux’ta Sideroute. Reader seçili, diğer dört uygulama doğrudan bağlanıyor.">
+</p>
+
 ---
 
 ## Hızlı başlangıç
@@ -27,9 +32,17 @@
 Dilersen [kendi sunucunu kurabilirsin](#sunucun).
 
 **Windows 10/11** — [SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest/download/SiderouteSetup.exe) dosyasını indirip çalıştır.
-WARP için **Kur**’a, ardından **Bitir**’e tıkla. VPN kullanacak uygulamayı aç.
-Sideroute penceresinde **Çalışan diğer uygulamalar** altında uygulamanın yanındaki **Kapalı**’ya tıkla.
-Normal bağlantıya dönmek için **Açık**’a tıkla. Kısayol olarak uygulamadayken **Ctrl+Alt+V** tuşlarına basabilirsin.
+WARP için **Kur**’a, ardından **Sideroute’u aç**’a tıkla.
+VPN kullanacak uygulamayı aç. Sideroute’ta **Çalışan uygulamalar** altında o uygulamanın anahtarını aç.
+Normal bağlantıya dönmek için **Sideroute kullananlar** altında anahtarı kapat.
+Uygulamadayken **Ctrl+Alt+V** tuşlarını da kullanabilirsin.
+
+<details>
+<summary>Windows kurulum ekranı</summary>
+
+<img src="docs/images/windows-setup-dark-tr.png" width="480" alt="Kurulumda ücretsiz WARP seçili. Kendi sunucunu Gelişmiş seçenekler’den seçebilirsin.">
+
+</details>
 
 **Linux** — Normal kullanıcı hesabınla bir terminal aç. Aşağıdaki komutu çalıştır ve istendiğinde
 parolanı gir. Kurulum sırasında WARP otomatik olarak ayarlanır.
@@ -38,9 +51,11 @@ parolanı gir. Kurulum sırasında WARP otomatik olarak ayarlanır.
 curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh | bash
 ```
 
-1. Önce VPN kullanacak uygulamayı, ardından uygulamalar menüsünden **Sideroute**’u aç.
-2. **Çalışan diğer uygulamalar** altında uygulamayı işaretle. **Uygulama ara…** kutusuna adını yazabilirsin.
-3. Seçimin kaydedilir ve uygulama **Sideroute kullananlar** listesine taşınır. Normal bağlantıya dönmek için işareti kaldır.
+1. VPN kullanacak uygulamayı aç. **Sideroute** otomatik olarak açılmazsa uygulamalar menüsünden başlat.
+2. **Çalışan uygulamalar** altında uygulamanın anahtarını aç. Aramak için **Ctrl+F** tuşlarına basıp adını yaz.
+3. Seçimin kaydedilir. Normal bağlantıya dönmek için **Sideroute kullananlar** altında anahtarı kapat.
+
+Her iki sistemde de **Tab** ile listeye geçebilir, ok tuşlarıyla bir uygulama seçip **Boşluk** tuşuyla anahtarı açıp kapatabilirsin.
 
 KDE Plasma 6’da uygulamadayken **Meta+Alt+V** tuşlarına basabilir veya başlık çubuğuna sağ tıklayıp
 *Bu uygulama için Sideroute’u aç/kapat* seçeneğini kullanabilirsin.
@@ -106,7 +121,7 @@ flowchart LR
 
 İstediğin zaman geçiş yapabilirsin:
 
-- **Windows:** simge menüsünden *Cloudflare WARP kullan* ya da *Sunucumla eşleştir*.
+- **Windows:** **Gelişmiş seçenekler** → **Cloudflare WARP kullan** ya da **Sunucumla eşleştir…**. Kodu yapıştırıp **Eşleştir**’e tıkla. Sunucunu kurulum sırasında da seçebilirsin.
 - **Linux:** Sideroute → *Gelişmiş seçenekler* → *Cloudflare WARP kullan* veya *Sunucumla eşleştir*. Kodu yapıştır ve masaüstündeki parola penceresinden onayla.
 
 ## Kullanım
@@ -118,14 +133,14 @@ flowchart LR
   kapatsan da Sideroute çalışır. **Ayrıntılar**, kapsanan yolları ve işlemleri gösterir.
   Canlı IPv4 TCP internet bağlantılarının yolu hedefe göre tahmin edilir. Aynı adrese ve
   bağlantı noktasına bağlanan uygulamalar karışabilir. UDP listelenmez. Bağlantı ayarları,
-  sorun giderme raporu, güncelleme ve çıkış **Ayrıntılar → Diğer** menüsünde.
+  sorun giderme raporu, güncelleme ve çıkış **Gelişmiş seçenekler** menüsünde.
 - **Ctrl+Alt+V**, etkin penceredeki uygulamayı tünele alır ya da geri çıkarır.
-- **Simge:** boştayken gri, tünelde uygulama varken yeşil, bağlantı sorununda turuncu.
+- **Simge:** boştayken gri çizgi, tünelde uygulama varken mor zemin üzerinde ok, bağlantı sorununda turuncu zemin üzerinde ünlem.
 - **Sağ tık menüsü:**
   - durum satırı ve trafik;
   - tüneldeki uygulamalar (çıkarmak için tıkla);
-  - *Çalışan bir uygulamayı tünele al*;
-  - WARP veya eşleştirme (sunucunun kodunu kopyala, sonra *Sunucumla eşleştir*);
+  - *Çalışan diğer uygulamalar*;
+  - WARP veya eşleştirme (sunucunun kodunu kopyala, sonra *Sunucumla eşleştir (panodaki kodla)*);
   - *Güncellemeleri denetle* seçildiğinde GitHub kontrol edilir ve yeni sürüm varsa indirme sayfasını açman önerilir. Otomatik kurulum yapılmaz.
   - *Sorun giderme raporu*;
   - *Çık*. Çıkınca tüm uygulamalar doğrudan bağlantıya döner.
@@ -145,7 +160,9 @@ flowchart LR
 - Kurulum internet erişimi gerektirir. ProxiFyre eksikse 2.6.4 sürümü GitHub’dan indirilir ve
   çalıştırılmadan önce SHA-256 değeri doğrulanır. GitHub engelliyse bu sürümü ayrıca kurup
   kurulumu yeniden çalıştır. Güncelleme varsayılan olarak eşleştirmeyi korur.
-- Kaldırmak için Ayarlar → Uygulamalar → Sideroute yolunu izle. ProxiFyre ve Windows Packet Filter
+- Kaldırmak için Ayarlar → Uygulamalar → Sideroute yolunu izle.
+  Bağlantıyı unutmak için **Eşleştirmemi ve anahtarlarımı da sil** seçeneğini işaretle. **Kaldır**’a tıkla.
+  ProxiFyre ve Windows Packet Filter
   paylaşılan bileşenlerdir. Başka yazılım kullanmıyorsa bunları ayrıca kaldırabilirsin.
 
 Yönetici terminalinde `SiderouteSetup.exe setup --quiet [--warp | --code KOD] [--no-autostart]` çalıştır.
@@ -153,7 +170,7 @@ Anahtarları ve ayarları da silmek için `SiderouteSetup.exe uninstall --quiet 
 
 ### Linux
 
-**Sideroute**’u aç ve istediğin uygulamayı işaretle. Pencereyi kapatsan da seçimin geçerli kalır.
+**Sideroute**’u aç ve istediğin uygulamanın anahtarını aç. Pencereyi kapatsan da seçimin geçerli kalır.
 Uygulamayı göremiyorsan önce masaüstü menüsünden aç. Plasma 6’da uygulama içindeyken
 **Meta+Alt+V** tuşlarını da kullanabilirsin.
 

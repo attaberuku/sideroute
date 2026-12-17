@@ -40,6 +40,8 @@ const WM_BALLOON: u32 = WM_APP + 3;
 const WM_PRESENT: u32 = WM_APP + 5;
 const WM_REFRESH: u32 = WM_APP + 4;
 
+const ID_OPEN: usize = 8;
+const ID_PAIR: usize = 9;
 const ID_PAIR_CLIPBOARD: usize = 10;
 const ID_WARP: usize = 11;
 const ID_OFF: usize = 12;
@@ -50,7 +52,7 @@ const ID_REMOVE: usize = 100; // + index into the tunneled list
 const ID_ADD: usize = 500; // + index into the window list
 
 #[derive(Clone, Copy, PartialEq)]
-enum Health {
+pub(crate) enum Health {
     Connecting,
     Connected,
     /// tunnel configured but no recent handshake
@@ -199,8 +201,8 @@ fn connect() {
             set_health(Health::NotPaired, "");
             notify(
                 "Sideroute",
-                t("Not set up yet: open this icon's menu and choose WARP or pair with your server.",
-                  "Henüz kurulmadı: bu simgenin menüsünden WARP'ı seç ya da sunucunla eşleştir."),
+                t("Open Sideroute. Choose WARP or pair with your server in Advanced options.",
+                  "Sideroute’u aç. Gelişmiş seçeneklerden WARP’ı seç veya sunucunla eşleştir."),
                 false,
             );
             return;
@@ -251,8 +253,8 @@ fn connect() {
             set_health(Health::NoAnswer, "");
             notify(
                 "Sideroute",
-                &t1("{} does not answer. Tunneled apps stay offline until it does.",
-                    "{} yanıt vermiyor. Tüneldeki uygulamalar o yanıt verene kadar çevrimdışı kalır.", &via()),
+                &t1("{} does not answer. Check your connection. Sideroute will retry.",
+                    "{} yanıt vermiyor. Bağlantını kontrol et. Sideroute tekrar deneyecek.", &via()),
                 true,
             );
         }
@@ -364,7 +366,7 @@ fn clipboard_text(hwnd: HWND) -> Option<String> {
     }
 }
 
-fn pair(code: String) {
+pub(crate) fn pair(code: String) {
     match app::pair(&code) {
         Ok(msg) => {
             log::log(&msg);
@@ -392,7 +394,7 @@ fn open_report() {
     }
 }
 
-pub(crate) fn show_menu(hwnd: HWND, more: bool) {
+pub(crate) fn show_menu(hwnd: HWND, anchor: Option<HWND>) {
     let s = shared();
     let [tunneled, running] = crate::programs::lists();
     let windows = running.iter().map(|r| r.exe.clone()).collect();
@@ -406,11 +408,13 @@ pub(crate) fn show_menu(hwnd: HWND, more: bool) {
         let menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(&status).as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        if !more {
+        if anchor.is_none() {
+            AppendMenuW(menu, MF_STRING, ID_OPEN, wide(t("Open Sideroute", "Sideroute’u aç")).as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             if tunneled.is_empty() {
                 AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("No apps in the tunnel", "Tünelde uygulama yok")).as_ptr());
             } else {
-                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("In the tunnel (click to remove):", "Tünelde (çıkarmak için tıkla):")).as_ptr());
+                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("Using Sideroute", "Sideroute kullananlar")).as_ptr());
             }
             for (i, a) in tunneled.iter().enumerate() {
                 AppendMenuW(menu, MF_STRING | MF_CHECKED, ID_REMOVE + i, wide(&a.label.replace('&', "&&")).as_ptr());
@@ -419,12 +423,16 @@ pub(crate) fn show_menu(hwnd: HWND, more: bool) {
             for (i, a) in running.iter().enumerate().take(300) {
                 AppendMenuW(add, MF_STRING, ID_ADD + i, wide(&a.label.replace('&', "&&")).as_ptr());
             }
-            AppendMenuW(menu, MF_POPUP, add as usize, wide(t("Route a running app", "Çalışan bir uygulamayı tünele al")).as_ptr());
+            AppendMenuW(menu, MF_POPUP, add as usize, wide(t("Other running apps", "Çalışan diğer uygulamalar")).as_ptr());
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("Active window: Ctrl+Alt+V", "Etkin pencere: Ctrl+Alt+V")).as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         }
-        AppendMenuW(menu, MF_STRING, ID_PAIR_CLIPBOARD, wide(t("Pair with my server (code from clipboard)", "Sunucumla eşleştir (kod panoda)")).as_ptr());
-        AppendMenuW(menu, MF_STRING, ID_WARP, wide(t("Use Cloudflare WARP (no server needed)", "Cloudflare WARP kullan (sunucu gerekmez)")).as_ptr());
+        if anchor.is_some() {
+            AppendMenuW(menu, MF_STRING, ID_PAIR, wide(t("Pair with my server…", "Sunucumla eşleştir…")).as_ptr());
+        } else {
+            AppendMenuW(menu, MF_STRING, ID_PAIR_CLIPBOARD, wide(t("Pair with my server (code from clipboard)", "Sunucumla eşleştir (panodaki kodla)")).as_ptr());
+        }
+        AppendMenuW(menu, MF_STRING, ID_WARP, wide(t("Use Cloudflare WARP", "Cloudflare WARP kullan")).as_ptr());
         AppendMenuW(menu, MF_STRING, ID_OFF, wide(t("Route all apps directly", "Tüm uygulamaları doğrudan bağla")).as_ptr());
         AppendMenuW(menu, MF_STRING, ID_REPORT, wide(t("Troubleshooting report", "Sorun giderme raporu")).as_ptr());
         AppendMenuW(menu, MF_STRING, ID_UPDATE, wide(t("Check for updates", "Güncellemeleri denetle")).as_ptr());
@@ -433,8 +441,15 @@ pub(crate) fn show_menu(hwnd: HWND, more: bool) {
         *s.menu_windows.lock().unwrap_or_else(|p| p.into_inner()) = windows;
 
         let mut pt = POINT { x: 0, y: 0 };
-        GetCursorPos(&mut pt);
-        SetForegroundWindow(hwnd); // otherwise the menu does not close when clicking elsewhere
+        if let Some(button) = anchor {
+            let mut r = windows_sys::Win32::Foundation::RECT::default();
+            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(button, &mut r);
+            pt.x = r.left;
+            pt.y = r.top;
+        } else {
+            GetCursorPos(&mut pt);
+            SetForegroundWindow(hwnd);
+        } // otherwise the menu does not close when clicking elsewhere
         TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, std::ptr::null());
         PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
@@ -443,6 +458,8 @@ pub(crate) fn show_menu(hwnd: HWND, more: bool) {
 
 fn command(hwnd: HWND, id: usize) {
     match id {
+        ID_OPEN => crate::window::show(hwnd),
+        ID_PAIR => crate::window::pair(hwnd),
         ID_PAIR_CLIPBOARD => match clipboard_text(hwnd).filter(|c| c.trim().to_lowercase().starts_with("sr1:")) {
             Some(code) => spawn(move || pair(code)),
             None => notify(
@@ -455,7 +472,7 @@ fn command(hwnd: HWND, id: usize) {
         ID_WARP => spawn(|| pair("warp".into())),
         ID_OFF => spawn(|| {
             match app::off() {
-                Ok(()) => notify(t("Tunnel off", "Tünel kapalı"), t("All apps connect directly.", "Tüm uygulamalar doğrudan bağlanıyor."), false),
+                Ok(()) => notify(t("Selections cleared", "Seçimler temizlendi"), t("All apps connect directly.", "Tüm uygulamalar doğrudan bağlanıyor."), false),
                 Err(e) => notify("Sideroute", &e, true),
             }
             refresh();
@@ -491,7 +508,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if ev == WM_LBUTTONUP {
                 crate::window::show(hwnd);
             } else if ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU {
-                show_menu(hwnd, false);
+                show_menu(hwnd, None);
             }
             0
         }
@@ -561,15 +578,8 @@ pub fn wait_present() -> Result<(), String> {
     Err(t("Could not open Sideroute. Try again from Start.", "Sideroute açılamadı. Başlat menüsünden tekrar dene.").into())
 }
 
-pub(crate) fn status() -> String {
-    let health = shared().health.lock().unwrap_or_else(|p| p.into_inner()).0;
-    match health {
-        Health::Connected => t("Connected", "Bağlı").into(),
-        Health::Connecting => t("Connecting…", "Bağlanıyor…").into(),
-        Health::NoAnswer => t("No response · Retrying…", "Yanıt yok · Tekrar deneniyor…").into(),
-        Health::NotPaired => t("Choose a connection in Details", "Ayrıntılardan bağlantı seç").into(),
-        Health::Error => t("Check Details for help", "Yardım için Ayrıntılara bak").into(),
-    }
+pub(crate) fn health() -> Health {
+    shared().health.lock().unwrap_or_else(|p| p.into_inner()).0
 }
 
 pub fn run(open: bool) -> Result<(), String> {

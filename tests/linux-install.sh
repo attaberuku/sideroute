@@ -84,6 +84,38 @@ for text in (ui.WARP, ui.REPORT, ui.OFF, ui.QUIT):
     next(a for a in window.menu.actions() if a.text() == text).trigger()
 assert calls == [["select", "/spotify"], ["forget", "/firefox"], ["select", "/brave"],
                  ["/usr/local/bin/sideroute-helper", "pair"], ["report"], ["off"], ["pause"]]
+# Extended UI checks. Never start the helper, ask for authorization or change a route.
+ui.CLI = "/bin/true"
+assert window.search.accessibleName() == window.search.placeholderText()
+window.search.clear()
+for health in ("unknown", "unpaired", "broken", "down", "waiting", "stale", "connected"):
+    window.render(dict(health=health, warp=False, active={}, available={}))
+    app.processEvents()
+    assert window.setup.isVisible() == (health == "unpaired")
+    assert window.hint.isVisible()
+    assert window.banner.title.text()
+# Preserve the focused app and the partly scrolled top row when an app closes.
+rows = {f"image:{i}": [f"App {i:03} " + "Ğ" * 80, i] for i in range(100)}
+def render_apps():
+    window.render(dict(health="connected", warp=True, active={}, available=rows.copy()))
+    app.processEvents()
+render_apps()
+view = window.available
+view.setCurrentRow(35)
+view.verticalScrollBar().setValue(32 * ui.ROW + 3)
+before = view.itemAt(2, 0).text()
+selected = view.currentItem().text()
+del rows["image:10"]
+render_apps()
+assert view.itemAt(2, 0).text() == before
+assert view.currentItem().text() == selected
+assert view.currentItem().data(ui.ROLE.AccessibleTextRole).endswith(ui.t("Off", "Kapalı"))
+# Closing while the refresh process is still starting must leave the chooser alive.
+window.details()
+dialog = window.findChild(ui.QDialog)
+dialog.reject()
+app.processEvents()
+assert window.isVisible()
 PYTHON
 done
 # A local test peer lets the real daemon move a scope without Internet access.

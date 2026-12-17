@@ -242,9 +242,9 @@ impl Service {
             .ok_or("unsupported app or session process")?;
         self.change(&app.id, !app.routed).await?;
         let (title, body, icon, result) = if app.routed {
-            (local("Direct connection", "Doğrudan bağlantı"), local("now connects directly.", "artık doğrudan bağlanıyor."), "network-wired", "direct")
+            (local("Direct connection", "Doğrudan bağlantı"), local("now connects directly.", "artık doğrudan bağlanıyor."), "sideroute", "direct")
         } else {
-            (local("Using Sideroute", "Sideroute bağlantısı"), local("now uses Sideroute.", "artık Sideroute kullanıyor."), "network-vpn", "tunnel")
+            (local("Using Sideroute", "Sideroute bağlantısı"), local("now uses Sideroute.", "artık Sideroute kullanıyor."), "sideroute", "tunnel")
         };
         notify(title, &format!("{} {body}", app.name), icon);
         Ok(result)
@@ -356,7 +356,7 @@ impl Service {
         let _ = self.systemd("StopUnit", &(HOLDER, "replace")).await;
         match helper(&["down"]) {
             Ok(_) => {
-                notify(local("Tunnel off", "Tünel kapalı"), local("All apps connect directly.", "Tüm uygulamalar doğrudan bağlanıyor."), "network-wired");
+                notify(local("Direct connection", "Doğrudan bağlantı"), local("All apps connect directly.", "Tüm uygulamalar doğrudan bağlanıyor."), "sideroute");
                 "ok".into()
             }
             Err(e) => format!("error: {e}"),
