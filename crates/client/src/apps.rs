@@ -188,12 +188,13 @@ pub fn watch() {
             let _ = call("Reconcile", None);
         }
         let delay = match retries {
-            2 => 40,
+            3 => 5,
+            2 => 35,
             1 => 250,
             _ => 4000,
         };
         retries = if rx.recv_timeout(Duration::from_millis(delay)).is_ok() {
-            2
+            3
         } else {
             retries.saturating_sub(1)
         };

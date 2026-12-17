@@ -11,6 +11,10 @@ sudo apt-get update -qq
 sudo apt-get install -y dbus-user-session
 systemctl --user show-environment >/dev/null
 
+# Hosted runners allow the runner to replace /usr/local/bin programs.
+# Reproduce a normal root-owned desktop hierarchy before installing sudo rules.
+sudo chown root:root /usr/local /usr/local/bin /usr/local/share
+sudo chmod go-w /usr/local /usr/local/bin /usr/local/share
 # Exercise the release path with a local archive and the real checksum verifier.
 mkdir -p /tmp/fixture
 cat >/tmp/fixture/curl <<'EOF'

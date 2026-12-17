@@ -88,7 +88,6 @@ class Desktop(QWidget):
         self.tray.activated.connect(self.activate_tray)
         self.busy = False
         self.state = {}
-        self.entries = catalog()
         self.setStyleSheet("""
             QWidget {font-size: 14px}
             QLabel#title {font-size: 24px; font-weight: bold}
@@ -225,7 +224,7 @@ class Desktop(QWidget):
             rows = []
             for key, (binary, pid) in apps.items():
                 alias = key.partition(":")[2].split("/")[0]
-                entry = self.entries.get(alias.casefold()) or self.entries.get(binary.casefold())
+                entry = self.entries.get(alias.casefold()) or self.entries.get(binary.casefold()) or self.entries.get(binary.casefold().removesuffix("-bin"))
                 if not entry and not active and not key.startswith("image:"):
                     continue
                 name, icon = entry or (binary, "")

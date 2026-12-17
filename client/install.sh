@@ -66,7 +66,7 @@ ICON="$DATA_HOME/icons/hicolor/scalable/apps/sideroute.svg"
 SHARE=/usr/local/share/sideroute
 H="$PREFIX/sideroute-helper"
 export PATH="$PATH:/usr/sbin:/sbin"
-sudo -v
+sudo -n true 2>/dev/null || sudo -v
 sudo test ! -f /etc/sideroute/server.json || die "install the client on a separate computer from the server"
 # One machine-wide interface, key and ruleset. A second installation
 # would overwrite the first user's kill switch. Recognize pre-UID rules.
@@ -74,7 +74,11 @@ rules="$(sudo find /etc/sudoers.d -maxdepth 1 -name 'sideroute-*' -print)"
 while IFS= read -r rule; do
     [ -n "$rule" ] || continue
     if [ "$rule" = "$SUDOERS" ] || [ "$rule" = "$LEGACY" ]; then
-        owner="$(sudo awk '/ ALL=/{print $1}' "$rule")"
+        contents="$(sudo cat "$rule")"
+        owner=""
+        while read -r first rest; do
+            if [[ "$rest" = ALL=* ]]; then owner="$first"; fi
+        done <<<"$contents"
         if [ "$owner" = "#$USER_ID" ] || [ "$owner" = "$USER_NAME" ]; then continue; fi
     fi
     die "Sideroute is installed for another account. One desktop account per machine is supported."

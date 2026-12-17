@@ -34,11 +34,11 @@ The tunnel can end at:
 
 ## Features
 
-- **Per app, live.** Running apps move into the tunnel and back without restarting. Their open
-  connections are closed, so they reconnect through the new route within a second.
+- **Per app, live.** Running apps move into the tunnel and back without restarting. Linux saves your
+  choices and tries to close existing connections so the app can reconnect on the new route.
 - **One-step setup.** On Windows a regular installer. On Linux and on the server, one command each,
   plus one pairing code (or none with WARP).
-- **No leaks.**
+- **Tunnel protection.**
   - A kill switch: if the tunnel drops, tunneled apps go offline instead of going around it.
   - IPv6 is blocked for tunneled apps.
   - LAN addresses (printers, NAS) stay local.
@@ -61,7 +61,7 @@ Then:
 - **Windows:** press **`Ctrl+Alt+V`** in a program, or use the tray icon's menu → *Route a running
   program*.
 - **KDE Plasma:** press **`Meta+Alt+V`**, or right-click the title bar → *Route through Sideroute*.
-- **Linux, any desktop:** open **Sideroute** from Applications → *Route a running program*. Click a program in the tunnel to remove it.
+- **Linux, any desktop:** open **Sideroute** from Applications → *Route a running program*. Check a program to remember it. Uncheck it to connect directly.
 
 To check that it works, open https://www.cloudflare.com/cdn-cgi/trace in a tunneled browser. With
 WARP it shows `warp=on`; with your own server, `ip=` shows the server's address.
@@ -108,7 +108,7 @@ flowchart LR
 You can switch any time:
 
 - **Windows:** use the tray menu (*Use Cloudflare WARP* / *Pair with my server*).
-- **Linux:** open Sideroute → *Use Cloudflare WARP* or *Pair with my server*. Paste your code and authorize the change in the desktop password prompt.
+- **Linux:** open Sideroute → *More* → *Use Cloudflare WARP* or *Pair with my server*. Paste your code and authorize the change in the desktop password prompt.
 
 ## Using it
 
@@ -143,20 +143,32 @@ sideroute report              # masked connectivity report
 sideroute uninstall           # remove the client, local keys and pairing
 ```
 
-The installer targets writable Debian/Ubuntu, Fedora, Arch and openSUSE systems with systemd,
+The installer targets writable Debian 12+, Ubuntu 24.04+, current Fedora, Arch and openSUSE Tumbleweed systems with systemd,
 cgroup v2, sudo and a graphical polkit agent (x86_64 or aarch64). It installs distribution packages
-including PyQt6. Use one desktop account per computer and a separate host for the server.
+including PyQt6. The client has one machine-wide key, interface and firewall policy, so only one
+desktop account can install it. Use a separate host for the server.
 Run the same command to upgrade and keep your pairing. To skip WARP registration, replace the
 final `bash` with `bash -s -- --no-pair`. Uninstall leaves distribution packages in place.
 On your own server, also revoke the device.
 
 The tray starts at login where supported. On stock GNOME use the application window.
 Plasma 6 also has **Meta+Alt+V** and the title-bar menu. Closing the window keeps routing active.
-*Quit* restores direct connections.
+*More → Quit* connects directly until you reopen Sideroute or log in again.
+*Route all programs directly* (`sideroute off`) clears the list. Uninstall also removes saved
+choices, login startup and the local pairing.
 
-Selections follow a running instance and its children. Select it again after a full restart.
-Use `sideroute run` to start inside the tunnel from the first connection. Live switching closes
-established sockets on a best-effort basis. Separate network namespaces, sandbox permissions and
+Sideroute remembers executable paths, Flatpak IDs, Snap binaries across revisions and AppImage
+paths in `~/.config/sideroute/apps.json`. Start programs from the desktop menu so each gets its own
+systemd unit. Shared interpreters, programs inside a terminal's unit and external helpers may
+not be detected. Moving an executable can require selecting it again.
+
+**New launches can connect directly before Sideroute moves them.** The user service listens for
+new systemd units and checks again every four seconds for missed launches. It tries to close
+established public TCP and UDP connections after the move. This cannot undo traffic already sent
+or reliably close every socket. For first-connection protection, fully exit the program and start
+it with `sideroute run COMMAND` so it inherits the tunnel from the start.
+
+Separate network namespaces, sandbox permissions and
 external network services can prevent complete switching for Flatpak, Snap or AppImage programs.
 Check the exit address in the app. Avoid combining VPNs or flushing nftables while routing.
 
@@ -214,7 +226,7 @@ A VPN that captures all traffic on the same computer has not been tested togethe
   (directly through the tunnel, through Sideroute's proxy, and without the tunnel), checks whether
   any connection of a tunneled program bypasses the tunnel, and includes the logs. Attach it when
   you open an issue; your own IP address is masked in it.
-- **Linux:** *Troubleshooting report* or `sideroute report` compares Cloudflare HTTPS requests
+- **Linux:** *More* → *Troubleshooting report* or `sideroute report` compares Cloudflare HTTPS requests
   directly and through an active tunnel. It omits addresses, names, keys and raw logs. If WARP
   setup fails, retry from the window or pair with your own server.
 - **An app does not load after being moved:** quit it completely (also from the notification area)
