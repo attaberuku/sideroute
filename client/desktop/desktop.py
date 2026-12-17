@@ -5,9 +5,9 @@ import shlex
 import json
 import sys
 from pathlib import Path
-from PyQt6.QtCore import QLocale, QSize, QProcess, QTimer, Qt, pyqtSlot
+from PyQt6.QtCore import QLocale, QSettings, QSize, QProcess, QTimer, Qt, pyqtSlot
 from PyQt6.QtDBus import QDBusConnection, QDBusMessage
-from PyQt6.QtGui import QIcon
+from PyQt6.QtGui import QColor, QIcon, QPalette
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
@@ -30,6 +30,47 @@ WARP = t("Use Cloudflare WARP", "Cloudflare WARP kullan")
 OFF = t("Route all programs directly", "Tüm programları doğrudan bağla")
 REPORT = t("Troubleshooting report", "Sorun giderme raporu")
 QUIT = t("Quit (programs connect directly)", "Çık (programlar doğrudan bağlanır)")
+
+
+def desktop_palette(app):
+    """Qt 6 without a matching platform theme (notably Plasma 5) defaults to light."""
+    if app.palette().window().color().lightness() < 128:
+        return
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")
+    dark = False
+    if "KDE" in desktop:
+        config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "kdeglobals"
+        colors = QSettings(str(config), QSettings.Format.IniFormat)
+        background = colors.value("Colors:Window/BackgroundNormal")
+        if isinstance(background, list) and len(background) == 3:
+            try:
+                dark = QColor(*map(int, background)).lightness() < 128
+            except (ValueError, OverflowError):
+                pass
+    elif "GNOME" in desktop:
+        settings = QProcess()
+        settings.start("/usr/bin/gsettings", ["get", "org.gnome.desktop.interface", "color-scheme"])
+        if settings.waitForFinished(500):
+            dark = b"prefer-dark" in bytes(settings.readAllStandardOutput())
+        else:
+            settings.kill()
+    if not dark:
+        return
+    app.setStyle("Fusion")
+    palette = app.palette()
+    role = QPalette.ColorRole
+    for roles, color in [
+        ([role.Window, role.Button], "#2a2e32"),
+        ([role.Base, role.ToolTipBase], "#1b1e20"),
+        ([role.WindowText, role.Text, role.ButtonText, role.ToolTipText, role.HighlightedText], "#eff0f1"),
+        ([role.PlaceholderText], "#aeb4ba"),
+        ([role.Highlight], "#21699a"),
+    ]:
+        for item in roles:
+            palette.setColor(item, QColor(color))
+    for item in (role.WindowText, role.Text, role.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, item, QColor("#a0a6ac"))
+    app.setPalette(palette)
 
 
 def catalog():
@@ -379,6 +420,7 @@ def main():
         if stopping or "--login" not in sys.argv:
             bus.call(QDBusMessage.createMethodCall(BUS, "/", "", "stop" if stopping else "present"))
         return
+    desktop_palette(app)
     window = Desktop()
     bus.registerObject("/", window, QDBusConnection.RegisterOption.ExportAllSlots)
     if "--login" not in sys.argv:
