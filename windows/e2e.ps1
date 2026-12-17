@@ -68,7 +68,8 @@ try {
     # A partial write must not silently reset the rule or turn the app direct.
     $saved = [IO.File]::ReadAllBytes("$data\routes.json")
     try {
-        Set-Content -NoNewline "$data\routes.json" '{'
+        [IO.File]::WriteAllText("$data\routes.json", '{')
+        if ([IO.File]::ReadAllText("$data\routes.json") -ne '{') { throw 'Failed to inject corruption' }
         $bad = Start-Process $app -ArgumentList 'toggle other.exe' -PassThru
         if (!$bad.WaitForExit(20000) -or $bad.ExitCode -eq 0) { throw 'Accepted a corrupt program list' }
         Assert-Trace $selected on
