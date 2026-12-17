@@ -28,7 +28,7 @@ function Wait-Until($label, [scriptblock]$condition) {
 function Assert-Trace($file, $expected) {
     $trace = & $file -q -4 --noproxy '*' -fsS --max-time 15 https://www.cloudflare.com/cdn-cgi/trace
     if ($expected -eq 'blocked') {
-        if ($LASTEXITCODE -eq 0 -or $trace) { throw 'Selected app leaked with tunnel down' }
+        if ($LASTEXITCODE -eq 0 -or $trace) { throw "Selected request succeeded while blocked ($($trace -match '^warp='), curl $LASTEXITCODE)" }
     } elseif ($LASTEXITCODE -ne 0 -or $trace -notcontains "warp=$expected") {
         throw "Expected warp=$expected, got $($trace -match '^warp=') (curl $LASTEXITCODE)"
     }
@@ -91,6 +91,8 @@ public static class SrPause {
     try {
         Invoke-App $app "toggle `"$parentPath`""
         $before = (Get-Process ProxiFyre).Id
+        $config = Get-Content -Raw "$pf\app-config.json" | ConvertFrom-Json
+        if ($config.proxies[0].appNames -notcontains $selected) { throw 'Expected an exact path for the selected probe' }
         Assert-Trace $selected on
         $loop = Start-Job -ArgumentList $selected,$stop -ScriptBlock {
             param($file, $stop)

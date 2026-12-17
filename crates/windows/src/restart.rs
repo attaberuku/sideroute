@@ -8,8 +8,11 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, HANDLE},
     NetworkManagement::WindowsFilteringPlatform::*,
+    Storage::FileSystem::GetLongPathNameW,
     System::Rpc::RPC_C_AUTHN_WINNT,
 };
+
+const SUBLAYER: windows_sys::core::GUID = windows_sys::core::GUID::from_u128(0xb731be13_e349_4fbd_8f14_bab5040ab194);
 
 pub struct Guard(HANDLE);
 
@@ -58,6 +61,20 @@ impl Guard {
             }
         }
 
+        // A launcher can supply an 8.3 alias (notably in TEMP). WFP may
+        // classify the same executable under the expanded device path.
+        let mut long = vec![0u16; 32768];
+        let expanded: Vec<_> = paths
+            .iter()
+            .filter(|p| p.contains('~'))
+            .filter_map(|path| {
+                let len =
+                    unsafe { GetLongPathNameW(wide(path).as_ptr(), long.as_mut_ptr(), long.len() as u32) } as usize;
+                (len > 0 && len < long.len()).then(|| String::from_utf16_lossy(&long[..len]))
+            })
+            .collect();
+        paths.extend(expanded);
+
         let session = FWPM_SESSION0 {
             flags: FWPM_SESSION_FLAG_DYNAMIC,
             ..Default::default()
@@ -74,6 +91,14 @@ impl Guard {
             let guard = Self(engine);
             // Closing the session also aborts an incomplete transaction.
             check(FwpmTransactionBegin0(engine, 0))?;
+            // Other products can install higher-weight permits in the
+            // universal sublayer. Give the block its own arbitration result.
+            let mut label = wide("Sideroute (ProxiFyre)");
+            let mut sublayer = FWPM_SUBLAYER0::default();
+            sublayer.subLayerKey = SUBLAYER;
+            sublayer.displayData.name = label.as_mut_ptr();
+            sublayer.weight = u16::MAX;
+            check(FwpmSubLayerAdd0(engine, &sublayer, null_mut()))?;
             for path in paths {
                 let mut id = null_mut();
                 let status = FwpmGetAppIdFromFileName0(wide(&path).as_ptr(), &mut id);
@@ -109,7 +134,7 @@ impl Guard {
             let mut filter = FWPM_FILTER0::default();
             filter.displayData.name = label.as_mut_ptr();
             filter.layerKey = layer;
-            filter.subLayerKey = FWPM_SUBLAYER_UNIVERSAL;
+            filter.subLayerKey = SUBLAYER;
             filter.action.r#type = FWP_ACTION_BLOCK;
             filter.numFilterConditions = conditions.len() as u32;
             filter.filterCondition = conditions.as_mut_ptr();
