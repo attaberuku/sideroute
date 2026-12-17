@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [debian:stable, fedora:latest, archlinux:base, opensuse/tumbleweed:latest]
+        image: [debian:bookworm, debian:stable, fedora:latest, archlinux:base, opensuse/tumbleweed:latest]
     steps:
       - uses: actions/checkout@v5
       - run: docker run --rm -v "$PWD:/work:ro" "${{ matrix.image }}" bash /work/tests/container-install.sh

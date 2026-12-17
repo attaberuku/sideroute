@@ -22,7 +22,7 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::{env, fs};
 
@@ -74,7 +74,7 @@ fn sysctl(key: &str, value: &str) -> Result<(), String> {
 
 /// The calling user when run through sudo.
 fn sudo_uid() -> Option<u32> {
-    env::var("SUDO_UID").ok()?.parse().ok()
+    env::var("SUDO_UID").or_else(|_| env::var("PKEXEC_UID")).ok()?.parse().ok()
 }
 
 fn config_dir() -> PathBuf {
@@ -289,7 +289,7 @@ fn up(extra_cgroup: Option<String>) -> Result<(), String> {
     let endpoint = endpoint_v4(&c)?;
 
     let mut cgroups = tunnel_cgroups();
-    if let Some(uid) = sudo_uid().or_else(|| env::var("PKEXEC_UID").ok()?.parse().ok()) {
+    if let Some(uid) = sudo_uid() {
         cgroups.retain(|p| *p == sideroute_client::tunnel_cgroup(uid));
     }
     if let Some(p) = extra_cgroup {
@@ -567,6 +567,13 @@ fn main() -> ExitCode {
     if euid != Some(0) {
         eprintln!("sideroute-helper must run as root (sudo {HELPER} ...)");
         return ExitCode::from(1);
+    }
+    if let Ok(caller) = env::var("PKEXEC_UID") {
+        if !caller.parse::<u32>().is_ok_and(|uid| Path::new(&format!("/etc/sudoers.d/sideroute-uid-{uid}")).is_file())
+            || args.len() != 2 || args[1] != "pair" {
+            eprintln!("only the installed desktop account can pair with pkexec");
+            return ExitCode::FAILURE;
+        }
     }
     // Serialize privileged changes across CLI, KWin, and desktop requests.
     let dir = config_dir();

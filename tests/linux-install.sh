@@ -31,7 +31,7 @@ install_client
 install_client
 test -f "$HOME/.config/autostart/sideroute.desktop"
 test -f "$HOME/.local/share/applications/sideroute.desktop"
-sudo visudo -cf "/etc/sudoers.d/sideroute-$(id -un)" >/dev/null
+sudo visudo -cf "/etc/sudoers.d/sideroute-uid-$(id -u)" >/dev/null
 sudo -n /usr/local/bin/sideroute-helper status | grep -q 'paired: no'
 systemctl --user start sideroute.service sideroute-holder.service
 sideroute desktop-state | python3 -c 'import sys,json; assert json.load(sys.stdin)["health"] == "unpaired"'
@@ -48,14 +48,20 @@ sys.path.insert(0, "/usr/local/share/sideroute")
 import desktop as ui
 app = ui.QApplication([])
 ui.Desktop.refresh = lambda self: None
+ui.Desktop.run = lambda *args: None
+ui.catalog = lambda: {name.lower(): (name, "") for name in ("Firefox", "Brave", "Spotify")}
 window = ui.Desktop()
 calls = []
 window.run = lambda args, *a, **kw: calls.append(args)
-window.render(dict(health="connected", warp=True, active=[["Firefox", 1240]],
-                   available=[["Brave", 4120], ["Spotify", 6452]]))
+window.render(dict(health="connected", warp=True, active={"/firefox": ["Firefox", 0]},
+                   available={"/brave": ["Brave", 4120], "/spotify": ["Spotify", 6452],
+                              "/agent": ["Background", 3120]}))
 window.show()
 app.processEvents()
 assert not window.grab().isNull()
+assert window.available.count() == 2
+assert "6452" not in window.available.item(1).text()
+assert window.active.item(0).checkState() == ui.Qt.CheckState.Checked
 window.search.setText("spot")
 assert window.available.item(0).isHidden() and not window.available.item(1).isHidden()
 window.available.itemClicked.emit(window.available.item(1))
@@ -64,8 +70,8 @@ menu = next(a.menu() for a in window.menu.actions() if a.text() == ui.ROUTE)
 menu.actions()[1].trigger()
 for text in (ui.WARP, ui.REPORT, ui.OFF, ui.QUIT):
     next(a for a in window.menu.actions() if a.text() == text).trigger()
-assert calls == [["toggle", "6452"], ["toggle", "1240"], ["toggle", "4120"],
-                 ["/usr/local/bin/sideroute-helper", "pair"], ["report"], ["off"], ["off"]]
+assert calls == [["select", "/spotify"], ["forget", "/firefox"], ["select", "/brave"],
+                 ["/usr/local/bin/sideroute-helper", "pair"], ["report"], ["off"], ["pause"]]
 PYTHON
 done
 # A local test peer lets the real daemon move a scope without Internet access.
@@ -76,7 +82,8 @@ sudo tee /etc/sideroute/client.json >/dev/null <<EOF
 "client_address":"10.77.0.2/32","server_address":"10.77.0.1","dns":["1.1.1.1"],
 "allowed_ips":["0.0.0.0/0"],"mtu":1280,"persistent_keepalive":25}
 EOF
-systemd-run --user --scope --slice=app.slice --unit=sr-test sleep 120 &
+cp /usr/bin/sleep /tmp/fixture/sr-program
+systemd-run --user --scope --slice=app.slice --unit=sr-test /tmp/fixture/sr-program 120 &
 scope=$!
 sleep 1
 pid=$(systemctl --user show sr-test.scope -p ControlGroup --value)
@@ -90,17 +97,35 @@ EOF
 PATH="/tmp/fixture:$PATH" sideroute report >/tmp/report
 grep -q "Same exit IP: true" /tmp/report
 if grep -Eq '192\.0\.2|127\.0\.0|10\.77\.' /tmp/report; then exit 1; fi
+# Full application exit, daemon restart (as at login), and a new unit/PID.
+kill "$pid"
+wait "$scope" || true
+systemctl --user restart sideroute
+systemd-run --user --scope --slice=app.slice --unit=sr-return sh -c 'echo $$ >/tmp/sr-pid; exec /tmp/fixture/sr-program 120' &
+scope=$!
+for _ in {1..100}; do
+    if [ -s /tmp/sr-pid ] && grep -q app-sideroute.slice "/proc/$(cat /tmp/sr-pid)/cgroup"; then break; fi
+    sleep .05
+done
+pid=$(cat /tmp/sr-pid)
+grep -q app-sideroute.slice "/proc/$pid/cgroup"
+sideroute pause
+if grep -q app-sideroute.slice "/proc/$pid/cgroup"; then exit 1; fi
+sideroute resume
+grep -q app-sideroute.slice "/proc/$pid/cgroup"
 sideroute off
+test "$(cat "$HOME/.config/sideroute/apps.json")" = '{}'
 if grep -q app-sideroute.slice "/proc/$pid/cgroup"; then exit 1; fi
 kill "$pid" || true
 wait "$scope" || true
 sideroute uninstall
+test ! -e "$HOME/.config/sideroute/apps.json"
 sudo test ! -e /etc/sideroute/private.key
 test ! -e /usr/local/share/sideroute
 test ! -e /usr/local/bin/sideroute-helper
 test ! -e "$HOME/.config/autostart/sideroute.desktop"
 test ! -e "$HOME/.local/share/applications/sideroute.desktop"
-sudo test ! -e "/etc/sudoers.d/sideroute-$(id -un)"
+sudo test ! -e "/etc/sudoers.d/sideroute-uid-$(id -u)"
 
 # Separate client config and distinct interface so both ends can share a runner.
 server_install() {

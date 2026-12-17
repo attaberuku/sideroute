@@ -43,5 +43,5 @@ sudo -Hu tester bash -ec '
     bash /usr/local/share/sideroute/install.sh --uninstall --purge
     test ! -e "$HOME/.config/autostart/sideroute.desktop"
 '
-test ! -e /etc/sudoers.d/sideroute-tester
+test ! -e /etc/sudoers.d/sideroute-uid-$(id -u tester)
 test ! -e /usr/local/share/sideroute

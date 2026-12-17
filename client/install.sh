@@ -56,8 +56,9 @@ done </proc/mounts
 command -v sudo >/dev/null || die "sudo is required to install the network helper"
 systemctl --user show-environment >/dev/null 2>&1 || die "no systemd user session found. Run this from your desktop."
 USER_NAME="$(id -un)"
-[[ "$USER_NAME" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ ]] || die "unsupported local account name"
-SUDOERS="/etc/sudoers.d/sideroute-$USER_NAME"
+USER_ID="$(id -u)"
+SUDOERS="/etc/sudoers.d/sideroute-uid-$USER_ID"
+LEGACY="/etc/sudoers.d/sideroute-$(printf '%s' "$USER_NAME" | tr -c 'A-Za-z0-9_-' '_')"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 LAUNCHER="$DATA_HOME/applications/sideroute.desktop"
@@ -67,13 +68,30 @@ H="$PREFIX/sideroute-helper"
 export PATH="$PATH:/usr/sbin:/sbin"
 sudo -v
 sudo test ! -f /etc/sideroute/server.json || die "install the client on a separate computer from the server"
-if sudo find /etc/sudoers.d -maxdepth 1 -name 'sideroute-*' ! -name "sideroute-$USER_NAME" -print -quit | grep -q .; then
-    die "Sideroute is already installed for another account. Only one desktop account per machine is supported."
-fi
+# One machine-wide interface, key and ruleset. A second installation
+# would overwrite the first user's kill switch. Recognize pre-UID rules.
+rules="$(sudo find /etc/sudoers.d -maxdepth 1 -name 'sideroute-*' -print)"
+while IFS= read -r rule; do
+    [ -n "$rule" ] || continue
+    if [ "$rule" = "$SUDOERS" ] || [ "$rule" = "$LEGACY" ]; then
+        owner="$(sudo awk '/ ALL=/{print $1}' "$rule")"
+        if [ "$owner" = "#$USER_ID" ] || [ "$owner" = "$USER_NAME" ]; then continue; fi
+    fi
+    die "Sideroute is installed for another account. One desktop account per machine is supported."
+done <<<"$rules"
+
+# Never run or replace files through a writable or redirected install tree.
+for dir in /usr/local "$PREFIX" /usr/local/share "$SHARE"; do
+    [ ! -L "$dir" ] || die "$dir must not be a symlink"
+    if [ -e "$dir" ]; then
+        read -r owner mode < <(stat -c '%u %a' "$dir")
+        [[ "$owner" = 0 && $((8#$mode & 0022)) = 0 ]] || die "$dir must be owned and writable only by root"
+    fi
+done
 
 stop_desktop() {
-    if [ -f "$SHARE/desktop.py" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-        /usr/bin/python3 -I "$SHARE/desktop.py" --stop || true
+    if [ -f "$SHARE/desktop.py" ]; then
+        QT_QPA_PLATFORM=offscreen /usr/bin/python3 -I "$SHARE/desktop.py" --stop || true
     fi
 }
 
@@ -91,11 +109,14 @@ if [ "$UNINSTALL" = 1 ]; then
     if [ -x "$PREFIX/sideroute" ] && sudo test -f /etc/sideroute/client.json; then
         "$PREFIX/sideroute" off || die "could not restore direct connections; close tunneled apps and retry"
     fi
-    if [ "$PURGE" = 1 ] && [ -x "$H" ] && sudo test -f /etc/sideroute/private.key; then
+    if [ "$PURGE" = 1 ] && [ -x "$H" ] && sudo test -d /etc/sideroute; then
         sudo "$H" unpair
         sudo rmdir /etc/sideroute 2>/dev/null || true
     fi
     rm -f "$LAUNCHER" "$ICON" "$AUTOSTART/sideroute.desktop"
+    systemctl --user disable sideroute.service 2>/dev/null || true
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/sideroute"/apps.{json,tmp}
+    rmdir "${XDG_CONFIG_HOME:-$HOME/.config}/sideroute" 2>/dev/null || true
     systemctl --user stop sideroute.service sideroute-holder.service 2>/dev/null || true
     rm -f "$UNIT_DIR/sideroute.service" "$UNIT_DIR/sideroute-holder.service" "$UNIT_DIR/app-sideroute.slice" \
           "$DBUS_DIR/$DBUS_NAME.service"
@@ -107,7 +128,7 @@ if [ "$UNINSTALL" = 1 ]; then
     fi
     sudo rm -f "$SHARE"/{desktop.py,sideroute.svg,install.sh}
     sudo rmdir "$SHARE" 2>/dev/null || true
-    sudo rm -f "$PREFIX/sideroute" "$PREFIX/sideroute-helper" "$SUDOERS"
+    sudo rm -f "$PREFIX/sideroute" "$PREFIX/sideroute-helper" "$SUDOERS" "$LEGACY"
     say "removed"
     [ "$PURGE" = 1 ] || echo "The pairing is kept in /etc/sideroute (remove it with --uninstall --purge)."
     exit 0
@@ -174,7 +195,7 @@ done
 stop_desktop
 say "installing to $PREFIX"
 sudo mkdir -p "$PREFIX" "$SHARE" /etc/sudoers.d
-sudo install -m 644 "$DATA/desktop/desktop.py" "$DATA/desktop/sideroute.svg" "$DATA/install.sh" "$SHARE/"
+sudo install -o root -g root -m 644 "$DATA/desktop/desktop.py" "$DATA/desktop/sideroute.svg" "$DATA/install.sh" "$SHARE/"
 install -Dm644 "$DATA/desktop/sideroute.desktop" "$LAUNCHER"
 install -Dm644 "$DATA/desktop/sideroute.svg" "$ICON"
 mkdir -p "$AUTOSTART"
@@ -183,12 +204,13 @@ sudo install -m 755 -o root -g root "$BIN_DIR/sideroute" "$PREFIX/sideroute"
 sudo install -m 755 -o root -g root "$BIN_DIR/sideroute-helper" "$PREFIX/sideroute-helper"
 H="$PREFIX/sideroute-helper"
 cat > "$TMP/sudoers" <<EOF
-# sideroute: lets $USER_NAME run these network helper commands without a password.
+# sideroute: lets UID $USER_ID run these network helper commands without a password.
 # Pairing and unpairing still ask for it.
 #$(id -u) ALL=(root) NOPASSWD: $H up, $H down, $H status, $H kill-sockets *
 EOF
 sudo visudo -cqf "$TMP/sudoers" || die "generated sudoers rule is invalid"
 sudo install -m 440 -o root -g root "$TMP/sudoers" "$SUDOERS"
+if [ "$LEGACY" != "$SUDOERS" ]; then sudo rm -f "$LEGACY"; fi
 
 # ---- user session --------------------------------------------------------------------------------
 mkdir -p "$UNIT_DIR" "$DBUS_DIR"
@@ -196,7 +218,8 @@ install -m 644 "$DATA/systemd/sideroute.service" "$DATA/systemd/sideroute-holder
     "$DATA/systemd/app-sideroute.slice" "$UNIT_DIR/"
 install -m 644 "$DATA/dbus/$DBUS_NAME.service" "$DBUS_DIR/"
 systemctl --user daemon-reload
-systemctl --user try-restart sideroute.service 2>/dev/null || true
+systemctl --user enable sideroute.service
+systemctl --user restart sideroute.service
 
 if command -v kpackagetool6 >/dev/null && command -v kwriteconfig6 >/dev/null; then
     if kpackagetool6 --type=KWin/Script -s sideroute >/dev/null 2>&1; then
@@ -221,10 +244,10 @@ if [ "$PAIR" = 1 ]; then
             say "setting up free Cloudflare WARP (https://www.cloudflare.com/application/terms/)"
             CODE=warp
         fi
-        printf '%s' "$CODE" | sudo "$H" pair || warn "Setup failed. Open Sideroute to retry WARP or pair with your own server."
+        printf '%s' "$CODE" | sudo "$H" pair || die "Installed, but setup failed. Open Sideroute to retry WARP or pair with your own server."
     fi
 fi
-say "Open Sideroute from your applications menu and choose a running program. Click again to remove it."
+say "Open Sideroute from your applications menu and choose a running program. Your choices are saved automatically."
 if [ "$KDE" = 1 ]; then echo "KDE Plasma: Meta+Alt+V toggles the active window."; fi
 echo "Run this installer again to upgrade. To remove Sideroute and its pairing, run sideroute uninstall."
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
