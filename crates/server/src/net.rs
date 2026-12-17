@@ -173,17 +173,21 @@ pub fn up(paths: &Paths, c: &Config) -> Result<(), String> {
     run("ip", &["link", "set", i, "mtu", &c.mtu.to_string(), "up"])?;
 
     // peers: exactly the paired devices
-    let st = crate::state::with_state(paths, |st| Ok(st.clone()))?;
-    let current = run("wg", &["show", i, "peers"])?;
-    for k in current.lines().filter(|k| !st.peers.iter().any(|p| &p.public_key == k)) {
-        run("wg", &["set", i, "peer", k, "remove"])?;
-    }
-    for p in &st.peers {
-        run("wg", &["set", i, "peer", &p.public_key, "allowed-ips", &format!("{}/32", p.ip)])?;
-    }
+    // Serialize the snapshot and kernel updates with pairing and revocation.
+    // Otherwise a restart can reinstall a peer after revoke has returned.
+    let count = crate::state::with_state(paths, |st| {
+        let current = run("wg", &["show", i, "peers"])?;
+        for k in current.lines().filter(|k| !st.peers.iter().any(|p| &p.public_key == k)) {
+            run("wg", &["set", i, "peer", k, "remove"])?;
+        }
+        for p in &st.peers {
+            run("wg", &["set", i, "peer", &p.public_key, "allowed-ips", &format!("{}/32", p.ip)])?;
+        }
+        Ok(st.peers.len())
+    })?;
 
     std::fs::write("/proc/sys/net/ipv4/ip_forward", "1").map_err(|e| format!("enable IP forwarding: {e}"))?;
-    println!("{i} up: {} peer(s), listening on UDP {}", st.peers.len(), c.listen_port);
+    println!("{i} up: {} peer(s), listening on UDP {}", count, c.listen_port);
     Ok(())
 }
 
