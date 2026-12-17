@@ -34,6 +34,19 @@ function Assert-Trace($file, $expected) {
     }
     Write-Host "$(Split-Path -Leaf $file) $expected OK"
 }
+function Test-FilterReady {
+    # RUNNING precedes the monitor closing the old TCP connections. Wait
+    # for that transaction to finish or it can reset our new probe too.
+    if ((Get-Service ProxiFyreService).Status -ne 'Running') { return $false }
+    try {
+        $lock = [IO.File]::Open("$data\state.lock", 'Open', 'Read', 'None')
+        $lock.Dispose()
+        return $true
+    } catch [IO.IOException] {
+        return $false
+    }
+}
+
 # Start the child after the rule is active. A second program with the same
 # helper name makes an HTTPS request so this checks the actual filter, too.
 function Assert-LateHelper {
@@ -50,10 +63,8 @@ function Assert-LateHelper {
         Wait-Until 'new helper discovered' {
             (Get-Content -Raw "$data\routes.json" | ConvertFrom-Json).related.'srparent.exe' -contains 'srhelper.exe'
         }
-        # Serialize behind the monitor. The settings file is staged before SCM
-        # completes the restart, so observing just the file would be a race.
         Wait-Until 'filter applied' {
-            (Get-Service ProxiFyreService).Status -eq 'Running' -and
+            (Test-FilterReady) -and
             (Select-String -SimpleMatch -Quiet 'srhelper.exe' "$pf\app-config.json")
         }
         Assert-Trace $probe on
@@ -101,7 +112,7 @@ try {
     Assert-Trace $selected on
     Assert-LateHelper
     Stop-Service ProxiFyreService
-    Wait-Until 'redirector recovery' { (Get-Service ProxiFyreService).Status -eq 'Running' }
+    Wait-Until 'redirector recovery' { Test-FilterReady }
     Assert-Trace $selected on
     Assert-Trace $direct off
     # A partial write must not silently reset the rule or turn the app direct.
