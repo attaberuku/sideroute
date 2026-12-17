@@ -126,7 +126,11 @@ impl Routes {
     pub fn names(&self) -> Vec<String> {
         let mut names = self.apps.clone();
         for app in &self.apps {
-            names.extend(self.related.get(app).into_iter().flatten().cloned());
+            // Keep ownership metadata, but do not reload the filter for
+            // a child already covered by a selected install directory.
+            names.extend(self.related.get(app).into_iter().flatten()
+                .filter(|path| !self.apps.iter().any(|rule| crate::scope::covers(rule, path)))
+                .cloned());
         }
         names.sort();
         names.dedup();
@@ -143,4 +147,16 @@ fn route_snapshot_rejects_partial_writes_and_excludes_orphans() {
     assert!(serde_json::from_str::<Routes>(r#"{"apps":["a.exe"]}"#).is_err());
     let routes: Routes = serde_json::from_str(r#"{"apps":["a.exe","b.exe"],"related":{"a.exe":["b.exe"],"c.exe":["orphan.exe"]}}"#).unwrap();
     assert_eq!(routes.names(), ["a.exe", "b.exe"]);
+}
+
+#[test]
+fn keep_helper_ownership_without_redundant_rules() {
+    let dir = r"C:\Apps\One\".to_owned();
+    let mut routes = Routes::default();
+    routes.apps = vec![dir.clone(), "launcher.exe".into()];
+    let helper = r"C:\Apps\One\Voice.exe".to_owned();
+    routes.related.insert("launcher.exe".into(), vec![helper.clone()]);
+    assert_eq!(routes.names(), [dir, "launcher.exe".into()]);
+    routes.apps.remove(0);
+    assert_eq!(routes.names(), [helper, "launcher.exe".into()]);
 }
