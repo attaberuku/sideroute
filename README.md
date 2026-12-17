@@ -334,26 +334,9 @@ A VPN that captures all traffic on the same computer has not been tested togethe
 - **WARP.** WARP is Cloudflare's consumer service. Its [terms](https://www.cloudflare.com/application/terms/)
   apply, and its API can change.
 
-Found a vulnerability? Please report it privately; see [SECURITY.md](SECURITY.md).
-
-## Status and roadmap
-
-Sideroute is young (v0.3.0).
-
-**Tested:**
-
-- The server and the Linux client, end to end in network namespaces.
-- The Linux client live against Cloudflare WARP.
-- The Windows client with WARP in Microsoft Edge. Discord voice, video and screen sharing were not tested with a real account.
-
-**Planned:**
-
-- Code-signed Windows builds.
-- DNS through the tunnel on Windows.
-- IPv6 inside the tunnel.
-- Arm64 Windows builds.
-
 Ideas and pull requests are welcome.
+
+Found a vulnerability? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ## Building
 

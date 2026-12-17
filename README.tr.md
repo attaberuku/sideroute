@@ -335,26 +335,9 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
 - **WARP.** WARP, Cloudflare'in tüketici servisidir. [Koşulları](https://www.cloudflare.com/application/terms/)
   geçerlidir ve API'si değişebilir.
 
-Bir güvenlik açığı bulduysan lütfen gizli olarak bildir; bkz. [SECURITY.md](SECURITY.md).
-
-## Durum ve yol haritası
-
-Sideroute yeni bir proje (v0.3.0).
-
-**Test edilenler:**
-
-- Sunucu ve Linux istemcisi, ağ ad alanlarında uçtan uca.
-- Linux istemcisi, gerçek Cloudflare WARP'a karşı canlı.
-- Windows istemcisi, WARP ile Microsoft Edge’de. Gerçek bir Discord hesabıyla sesli ve görüntülü görüşme veya ekran paylaşımı test edilmedi.
-
-**Planlananlar:**
-
-- Kod imzalı Windows sürümleri.
-- Windows'ta DNS'in de tünelden geçmesi.
-- Tünel içinde IPv6.
-- Arm64 Windows sürümü.
-
 Fikirler ve katkılar memnuniyetle karşılanır.
+
+Bir güvenlik açığı bulduysan lütfen gizli olarak bildir; bkz. [SECURITY.md](SECURITY.md).
 
 ## Derleme
 
