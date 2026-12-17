@@ -125,13 +125,20 @@ flowchart LR
   - tüneldeki programlar (çıkarmak için tıkla);
   - *Çalışan bir programı tünele al*;
   - WARP veya eşleştirme (sunucunun kodunu kopyala, sonra *Sunucumla eşleştir*);
+  - *Güncellemeleri denetle* seçildiğinde GitHub kontrol edilir ve yeni sürüm varsa indirme sayfasını açman önerilir. Otomatik kurulum yapılmaz.
   - *Sorun giderme raporu*;
   - *Çık*. Çıkınca tüm programlar doğrudan bağlantıya döner.
-- Programlar **çalıştırılabilir dosya adıyla** seçilir. O programın tüm pencereleri ve başlattığı
-  yardımcı programlar tünelden geçer. Seçim yeniden başlatmadan sonra da korunur.
-- **Kaldırma:** Ayarlar → Uygulamalar → Sideroute.
+- Seçim **aynı .exe adına sahip tüm işlemleri** kapsar. Seçimler ve algılanan yardımcı programlar
+  hatırlanır. Yeni açılan bir yardımcı program algılanana kadar doğrudan bağlanabilir. Kısa ömürlü
+  işlemler gözden kaçabilir. Ortak yardımcı program adları başka uygulamaları da etkileyebilir.
+- Kurulum internet erişimi gerektirir. ProxiFyre eksikse 2.6.4 sürümü GitHub’dan indirilir ve
+  çalıştırılmadan önce SHA-256 değeri doğrulanır. GitHub engelliyse bu sürümü ayrıca kurup
+  kurulumu yeniden çalıştır. Güncelleme varsayılan olarak eşleştirmeyi korur.
+- Kaldırmak için Ayarlar → Uygulamalar → Sideroute yolunu izle. ProxiFyre ve Windows Packet Filter
+  paylaşılan bileşenlerdir. Başka yazılım kullanmıyorsa bunları ayrıca kaldırabilirsin.
 
-Gözetimsiz kurulum için: `SiderouteSetup.exe setup --quiet [--warp | --code KOD] [--no-autostart]`.
+Yönetici terminalinde `SiderouteSetup.exe setup --quiet [--warp | --code KOD] [--no-autostart]` çalıştır.
+Anahtarları ve ayarları da silmek için `SiderouteSetup.exe uninstall --quiet --purge` kullan.
 
 ### Linux
 
@@ -213,9 +220,9 @@ Tünelin öbür ucunu kim işletiyorsa, tüneldeki uygulamaların hangi adresler
 Normalde internet sağlayıcının görebildiği kadarını. İçeriği yine HTTPS korur.
 
 **Antivirüs veya Google Drive kurulum dosyasına virüs diyor.**
-Bu yanlış alarm. Kurulum dosyası henüz kod imzalı değil, içinde başka bir kurulum programı
-(ProxiFyre) var ve bir sürücü kuruyor. Bu kalıp sezgisel tarayıcılara zararlı yazılım gibi görünüyor.
-Kaynak kodun tamamı burada ve sürümler buradan GitHub Actions ile derleniyor. Kod imzalama planlanıyor.
+Henüz imzalanmamış olan kurulum dosyası bir ağ sürücüsü kurar. Bu işlem uyarılara yol açabilir.
+Antivirüsü açık tut. Yalnızca projenin sürüm sayfasından indir ve dosyayı sürümün `SHA256SUMS`
+listesiyle karşılaştır. Değerler farklıysa veya indirmeyi doğrulayamıyorsan devam etme.
 
 **GoodbyeDPI veya zapret ile çalışır mı?**
 Sideroute kullanırken onları kapat. Ağ paketlerini değiştirdikleri için tünelden geçen bağlantıları
@@ -256,13 +263,18 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
   - Windows'ta tepsi uygulaması zamanlanmış bir görevle yönetici olarak çalışır.
 - **Kill switch.**
   - Tüneldeki trafik yalnızca tünelden çıkabilir.
-  - Windows'ta Sideroute beklenmedik şekilde durursa seçilen programlar çevrimdışı kalır. *Çık* onları
-    doğrudan bağlantıya geri alır.
+  - Windows’ta ProxiFyre filtreleme yaparken simge uygulaması veya tünel durursa yönlendirilen
+    bağlantılar kesilir. *Çık* doğrudan bağlantıyı geri getirir. Açılışta filtreleme başlamadan önce,
+    filtre yeniden başlarken, mevcut IPv6 oturumlarında, tanımlanamayan işlemlerde ve parçalanmış
+    IPv6 paketlerinde bu koruma yoktur. [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md)
+    normal IPv6 bağlantılarını engeller ve seçilen uygulamalar IPv4’e dönebilir.
 - **DNS.**
   - Linux'ta tüneldeki bir uygulamanın kendi gönderdiği DNS sorguları tünelden gider.
   - İşletim sisteminin uygulama adına yaptığı sorgular normal DNS'ini kullanır: Windows'ta her zaman,
     Linux'ta `nss-resolve` ile. Bağlantıların kendisi yine tünelden geçer. Senin için önemliyse
-    uygulamada DNS-over-HTTPS'i aç.
+    uygulamada DNS-over-HTTPS'i aç. Windows, ProxiFyre bağlantıyı görmeden önce ortak bir hizmetle
+    adları çözebilir. Bu hizmeti değiştirmek diğer uygulamaları da etkileyeceği için Sideroute
+    sistem DNS ayarlarına dokunmaz.
 - **Sunucu yalıtımı.** Tünel istemcileri sunucunun özel ağlarına (Docker, Tailscale, bulut meta veri
   servisi) ve birbirlerine erişemez.
 - **Yerel proxy.** Windows'ta Sideroute'un SOCKS5 proxy'si `127.0.0.1:40871`'de şifresiz dinler. Aynı

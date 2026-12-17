@@ -21,7 +21,10 @@ fn path(name: &str) -> PathBuf {
 fn write(name: &str, data: &[u8]) -> Result<(), String> {
     fs::create_dir_all(dir()).map_err(|e| format!("{}: {e}", dir().display()))?;
     let tmp = path(&format!("{name}.tmp"));
-    fs::write(&tmp, data).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    use std::io::Write;
+    let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    file.write_all(data).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+    drop(file);
     fs::rename(&tmp, path(name)).map_err(|e| format!("{}: {e}", path(name).display()))
 }
 
@@ -30,14 +33,25 @@ pub fn load_config() -> Result<PairResponse, String> {
     serde_json::from_slice(&raw).map_err(|e| format!("client.json: {e}"))
 }
 
-pub fn save_config(c: &PairResponse) -> Result<(), String> {
-    write("client.json", &serde_json::to_vec_pretty(c).map_err(|e| e.to_string())?)
+// Keep the account and endpoint in one atomic replacement. A null account
+// explicitly means an own server, even if an old warp.json remains on disk.
+pub fn save_config(c: &PairResponse, account: Option<&warp::Account>) -> Result<(), String> {
+    let mut value = serde_json::to_value(c).map_err(|e| e.to_string())?;
+    value["warp"] = serde_json::to_value(account).map_err(|e| e.to_string())?;
+    write("client.json", &serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?)?;
+    let _ = fs::remove_file(path("warp.json"));
+    Ok(())
 }
 
 /// The private key, created on first use. It never leaves this computer.
 pub fn private_key() -> Result<String, String> {
-    if let Ok(k) = fs::read_to_string(path("private.key")) {
-        return Ok(k.trim().to_string());
+    match fs::read_to_string(path("private.key")) {
+        Ok(k) => {
+            sideroute_net::public_key(&k)?;
+            return Ok(k.trim().to_string());
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path("client.json").exists() => {}
+        Err(e) => return Err(format!("private.key: {e}")),
     }
     let (private, _) = sideroute_net::generate_keypair()?;
     write("private.key", private.as_bytes())?;
@@ -45,46 +59,77 @@ pub fn private_key() -> Result<String, String> {
 }
 
 pub fn load_warp() -> Option<warp::Account> {
-    fs::read(path("warp.json")).ok().and_then(|r| serde_json::from_slice(&r).ok())
+    let client: serde_json::Value = serde_json::from_slice(&fs::read(path("client.json")).ok()?).ok()?;
+    match client.get("warp") {
+        Some(value) => serde_json::from_value(value.clone()).ok(),
+        None => serde_json::from_slice(&fs::read(path("warp.json")).ok()?).ok(),
+    }
 }
 
-pub fn save_warp(a: Option<&warp::Account>) -> Result<(), String> {
-    match a {
-        Some(a) => write("warp.json", &serde_json::to_vec_pretty(a).map_err(|e| e.to_string())?),
-        None => {
-            let _ = fs::remove_file(path("warp.json"));
-            Ok(())
+// One transaction across tray workers and CLI processes. Windows releases
+// the handle even when a process crashes.
+pub fn lock() -> Result<fs::File, String> {
+    use std::os::windows::fs::OpenOptionsExt;
+    for _ in 0..400 {
+        match fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(path("state.lock")) {
+            Ok(f) => return Ok(f),
+            Err(e) if e.raw_os_error() == Some(32) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) => return Err(format!("state.lock: {e}")),
         }
     }
+    Err(crate::i18n::t("Settings are busy. Try again.", "Ayarlar kullanımda. Tekrar dene.").into())
 }
 
-/// Executable names (lower case, e.g. `firefox.exe`) routed through the tunnel.
-pub fn apps() -> Vec<String> {
-    fs::read(path("apps.json")).ok().and_then(|r| serde_json::from_slice(&r).ok()).unwrap_or_default()
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Routes {
+    pub apps: Vec<String>,
+    pub related: std::collections::BTreeMap<String, Vec<String>>,
 }
 
-pub fn save_apps(apps: &[String]) -> Result<(), String> {
-    write("apps.json", &serde_json::to_vec_pretty(apps).map_err(|e| e.to_string())?)
-}
-
-/// Programs started by a tunneled program under another name (e.g. a helper or updater), keyed by
-/// the program they belong to. They go through the tunnel together with it.
-pub fn related() -> std::collections::BTreeMap<String, Vec<String>> {
-    fs::read(path("related.json")).ok().and_then(|r| serde_json::from_slice(&r).ok()).unwrap_or_default()
-}
-
-pub fn save_related(r: &std::collections::BTreeMap<String, Vec<String>>) -> Result<(), String> {
-    write("related.json", &serde_json::to_vec_pretty(r).map_err(|e| e.to_string())?)
-}
-
-/// Every executable name to redirect: the chosen programs and their related ones.
-pub fn redirected_names() -> Vec<String> {
-    let rel = related();
-    let mut v = apps();
-    for a in apps() {
-        v.extend(rel.get(&a).cloned().unwrap_or_default());
+fn read<T: serde::de::DeserializeOwned + Default>(name: &str) -> Result<T, String> {
+    match fs::read(path(name)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{name}: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(format!("{name}: {e}")),
     }
-    v.sort();
-    v.dedup();
-    v
+}
+
+impl Routes {
+    pub fn load() -> Result<Self, String> {
+        let routes: Self = if path("routes.json").try_exists().map_err(|e| e.to_string())? {
+            read("routes.json")?
+        } else {
+            Self { apps: read("apps.json")?, related: read("related.json")? }
+        };
+        if routes.names().iter().any(|a| !crate::procs::allowed(a)) {
+            return Err(crate::i18n::t("Invalid program list. Choose Route all programs directly to reset it.",
+                                      "Program listesi geçersiz. Sıfırlamak için Tüm programları doğrudan bağla seçeneğini kullan.").into());
+        }
+        Ok(routes)
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        write("routes.json", &serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?)
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        let mut names = self.apps.clone();
+        for app in &self.apps {
+            names.extend(self.related.get(app).into_iter().flatten().cloned());
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+}
+
+// Read-only views. Changes and service restores must use the fallible loader.
+pub fn apps() -> Vec<String> { Routes::load().unwrap_or_default().apps }
+pub fn redirected_names() -> Vec<String> { Routes::load().unwrap_or_default().names() }
+
+#[test]
+fn route_snapshot_rejects_partial_writes_and_excludes_orphans() {
+    assert!(serde_json::from_str::<Routes>(r#"{"apps":["a.exe"]}"#).is_err());
+    let routes: Routes = serde_json::from_str(r#"{"apps":["a.exe","b.exe"],"related":{"a.exe":["b.exe"],"c.exe":["orphan.exe"]}}"#).unwrap();
+    assert_eq!(routes.names(), ["a.exe", "b.exe"]);
 }

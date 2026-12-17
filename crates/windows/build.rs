@@ -1,10 +1,10 @@
 //! Embeds the icons, manifest and version information (`windows/app.rc`), and the bundled
 //! third-party components when `SIDEROUTE_PAYLOAD_DIR` points at them (see
-//! `scripts/fetch-windows-payload.sh`): `wireguard.dll`, its license and the ProxiFyre setup.
+//! `scripts/fetch-windows-payload.sh`): `wireguard.dll`, and its license.
 
 use std::path::Path;
 
-const PAYLOAD: &[&str] = &["wireguard.dll", "wireguard-nt-LICENSE.txt", "ProxiFyre-setup.exe"];
+const PAYLOAD: &[&str] = &["wireguard.dll", "wireguard-nt-LICENSE.txt"];
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(payload)");
