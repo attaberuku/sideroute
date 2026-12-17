@@ -16,7 +16,7 @@ else
 fi
 mkdir -p /run/systemd/system /etc/sudoers.d /usr/local/bin
 useradd -m tester
-printf '\nDefaults !targetpw\ntester ALL=(ALL) NOPASSWD: ALL\n' >>/etc/sudoers
+printf '\nDefaults !targetpw\nroot ALL=(ALL) ALL\ntester ALL=(ALL) NOPASSWD: ALL\n@includedir /etc/sudoers.d\n' >>/etc/sudoers
 printf '#!/bin/sh\nexit 0\n' >/usr/local/bin/systemctl
 chmod +x /usr/local/bin/systemctl
 # Test the installer with a local release fixture, without a compiler.

@@ -28,7 +28,7 @@ program keeps running.
 
 The tunnel can end at:
 
-- **Cloudflare WARP:** free, nothing to set up. Just press Enter during installation.
+- **Cloudflare WARP:** free, nothing to set up. The Linux installer uses WARP by default.
 - **Your own server:** any cheap VPS, one command to install. Your traffic only ever passes through
   a machine you control.
 
@@ -44,8 +44,8 @@ The tunnel can end at:
   - LAN addresses (printers, NAS) stay local.
 - **Secure pairing.** Keys are generated on your device, the private key never leaves it, and the
   pairing code pins the server's certificate.
-- **Fits in.** A notification-area icon and a hotkey on Windows. A window-menu entry and a hotkey on
-  KDE Plasma. A command line everywhere.
+- **Fits in.** A notification-area icon and a hotkey on Windows. A Linux desktop window and tray menu, plus a
+  window-menu entry and hotkey on KDE Plasma.
 - **Small and open.** Written in Rust, built on WireGuard, dual-licensed MIT / Apache-2.0.
 
 ## Quick start
@@ -53,7 +53,7 @@ The tunnel can end at:
 | | |
 |---|---|
 | **Windows 10/11** | Download **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)** and run it. Choose *Cloudflare WARP* or paste your server's code, then *Install*. |
-| **Linux** | `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/client/install.sh \| bash` <br>Press Enter for WARP, or paste your server's code. |
+| **Linux** | `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/client/install.sh \| bash` <br>Enter your password. WARP is set up automatically. |
 | **Own server** (optional) | On a Debian/Ubuntu VPS: `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/server/install.sh \| sudo bash` <br>It prints the pairing code (and a QR code). |
 
 Then:
@@ -61,7 +61,7 @@ Then:
 - **Windows:** press **`Ctrl+Alt+V`** in a program, or use the tray icon's menu → *Route a running
   program*.
 - **KDE Plasma:** press **`Meta+Alt+V`**, or right-click the title bar → *Route through Sideroute*.
-- **Linux, any desktop:** `sideroute toggle firefox`.
+- **Linux, any desktop:** open **Sideroute** from Applications → *Route a running program*. Click a program in the tunnel to remove it.
 
 To check that it works, open https://www.cloudflare.com/cdn-cgi/trace in a tunneled browser. With
 WARP it shows `warp=on`; with your own server, `ip=` shows the server's address.
@@ -108,7 +108,7 @@ flowchart LR
 You can switch any time:
 
 - **Windows:** use the tray menu (*Use Cloudflare WARP* / *Pair with my server*).
-- **Linux:** run `sideroute pair`.
+- **Linux:** open Sideroute → *Use Cloudflare WARP* or *Pair with my server*. Paste your code and authorize the change in the desktop password prompt.
 
 ## Using it
 
@@ -139,10 +139,26 @@ sideroute run discord         # start a program directly inside the tunnel
 sideroute status              # tunnel state and which apps are in it
 sideroute off                 # switch every app back and stop the tunnel
 sideroute pair                # pair with a server, or press Enter for WARP
+sideroute report              # masked connectivity report
+sideroute uninstall           # remove the client, local keys and pairing
 ```
 
-Requirements: systemd and cgroup v2 (any current distribution), x86_64 or aarch64. KDE Plasma 6 gets
-the window-menu entry and the `Meta+Alt+V` shortcut (System Settings → Shortcuts → KWin to change it).
+The installer targets writable Debian/Ubuntu, Fedora, Arch and openSUSE systems with systemd,
+cgroup v2, sudo and a graphical polkit agent (x86_64 or aarch64). It installs distribution packages
+including PyQt6. Use one desktop account per computer and a separate host for the server.
+Run the same command to upgrade and keep your pairing. To skip WARP registration, replace the
+final `bash` with `bash -s -- --no-pair`. Uninstall leaves distribution packages in place.
+On your own server, also revoke the device.
+
+The tray starts at login where supported. On stock GNOME use the application window.
+Plasma 6 also has **Meta+Alt+V** and the title-bar menu. Closing the window keeps routing active.
+*Quit* restores direct connections.
+
+Selections follow a running instance and its children. Select it again after a full restart.
+Use `sideroute run` to start inside the tunnel from the first connection. Live switching closes
+established sockets on a best-effort basis. Separate network namespaces, sandbox permissions and
+external network services can prevent complete switching for Flatpak, Snap or AppImage programs.
+Check the exit address in the app. Avoid combining VPNs or flushing nftables while routing.
 
 ### Your server
 
@@ -198,7 +214,9 @@ A VPN that captures all traffic on the same computer has not been tested togethe
   (directly through the tunnel, through Sideroute's proxy, and without the tunnel), checks whether
   any connection of a tunneled program bypasses the tunnel, and includes the logs. Attach it when
   you open an issue; your own IP address is masked in it.
-- **Linux:** `sideroute status`; the helper's messages are in `journalctl --user -u sideroute`.
+- **Linux:** *Troubleshooting report* or `sideroute report` compares Cloudflare HTTPS requests
+  directly and through an active tunnel. It omits addresses, names, keys and raw logs. If WARP
+  setup fails, retry from the window or pair with your own server.
 - **An app does not load after being moved:** quit it completely (also from the notification area)
   and start it again while it is in the list.
 
@@ -216,7 +234,7 @@ A VPN that captures all traffic on the same computer has not been tested togethe
 - **Privileges.**
   - On Linux, `sideroute-helper` does the root-only network setup. A sudoers rule allows only its
     `up`, `down`, `status` and `kill-sockets` commands without a password, and pairing asks for the
-    password.
+    password through polkit in the desktop application.
   - The helper validates everything it receives: server values before they reach `wg`/`ip`/`nft`,
     and process IDs must belong to the calling user.
   - On Windows, the tray app runs elevated through a scheduled task.
@@ -253,7 +271,6 @@ Sideroute is young (v0.1).
 - Code-signed Windows builds.
 - DNS through the tunnel on Windows.
 - IPv6 inside the tunnel.
-- A GNOME integration.
 - Arm64 Windows builds.
 
 Ideas and pull requests are welcome.

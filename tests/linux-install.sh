@@ -25,7 +25,7 @@ install_client
 install_client
 test -f "$HOME/.config/autostart/sideroute.desktop"
 test -f "$HOME/.local/share/applications/sideroute.desktop"
-sudo visudo -c >/dev/null
+sudo visudo -cf "/etc/sudoers.d/sideroute-$(id -un)" >/dev/null
 sudo -n /usr/local/bin/sideroute-helper status | grep -q 'paired: no'
 systemctl --user start sideroute.service sideroute-holder.service
 sideroute desktop-state | python3 -c 'import sys,json; assert json.load(sys.stdin)["health"] == "unpaired"'
@@ -34,7 +34,27 @@ gui=$!
 sleep 2
 QT_QPA_PLATFORM=offscreen /usr/bin/python3 -I /usr/local/share/sideroute/desktop.py --stop
 wait "$gui"
+# A local test peer lets the real daemon move a scope without Internet access.
+sudo install -d -m 700 /etc/sideroute
+sudo bash -c 'umask 077; wg genkey >/etc/sideroute/private.key'
+sudo tee /etc/sideroute/client.json >/dev/null <<EOF
+{"server_public_key":"$(wg genkey | wg pubkey)","endpoint":"127.0.0.1:51820",
+"client_address":"10.77.0.2/32","server_address":"10.77.0.1","dns":["1.1.1.1"],
+"allowed_ips":["0.0.0.0/0"],"mtu":1280,"persistent_keepalive":25}
+EOF
+systemd-run --user --scope --slice=app.slice --unit=sr-test sleep 120 &
+scope=$!
+sleep 1
+pid=$(systemctl --user show sr-test.scope -p ControlGroup --value)
+pid=$(head -1 "/sys/fs/cgroup$pid/cgroup.procs")
+sideroute toggle "$pid"
+grep -q app-sideroute.slice "/proc/$pid/cgroup"
+sideroute off
+! grep -q app-sideroute.slice "/proc/$pid/cgroup"
+kill "$pid" || true
+wait "$scope" || true
 sideroute uninstall
+sudo test ! -e /etc/sideroute/private.key
 test ! -e /usr/local/share/sideroute
 test ! -e /usr/local/bin/sideroute-helper
 test ! -e "$HOME/.config/autostart/sideroute.desktop"

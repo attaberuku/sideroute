@@ -28,7 +28,7 @@ doğrudan bağlanır. Program bu sırada çalışmaya devam eder.
 
 Tünelin çıkış noktası iki yerden biri olabilir:
 
-- **Cloudflare WARP:** ücretsiz, hiçbir ayar gerekmez. Kurulumda sadece Enter'a basarsın.
+- **Cloudflare WARP:** ücretsiz, hiçbir ayar gerekmez. Linux kurulumunda varsayılan olarak WARP kullanılır.
 - **Kendi sunucun:** herhangi bir ucuz VPS, tek komutla kurulur. Trafiğin yalnızca senin kontrol
   ettiğin makineden geçer.
 
@@ -45,8 +45,8 @@ Tünelin çıkış noktası iki yerden biri olabilir:
   - Yerel ağ adresleri (yazıcı, NAS) yerelde kalır.
 - **Güvenli eşleştirme.** Anahtarlar cihazında üretilir, özel anahtar cihazdan hiç çıkmaz.
   Eşleştirme kodu sunucunun sertifikasını sabitler.
-- **Sistemine uyar.** Windows'ta bildirim alanı simgesi ve kısayol. KDE Plasma'da pencere menüsü
-  girdisi ve kısayol. Her yerde komut satırı.
+- **Sistemine uyar.** Windows'ta bildirim alanı simgesi ve kısayol. Linux’ta uygulama penceresi ve
+  sistem tepsisi, KDE Plasma’da ayrıca pencere menüsü ve kısayol.
 - **Küçük ve açık.** Rust ile yazıldı, WireGuard üzerine kurulu, MIT / Apache-2.0 çift lisanslı.
 
 ## Hızlı başlangıç
@@ -54,7 +54,7 @@ Tünelin çıkış noktası iki yerden biri olabilir:
 | | |
 |---|---|
 | **Windows 10/11** | **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)**'yi indir ve çalıştır. *Cloudflare WARP*'ı seç ya da sunucunun kodunu yapıştır, sonra *Kur*. |
-| **Linux** | `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/client/install.sh \| bash` <br>WARP için Enter'a bas ya da sunucunun kodunu yapıştır. |
+| **Linux** | `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/client/install.sh \| bash` <br>Parolanı gir. WARP otomatik olarak kurulur. |
 | **Kendi sunucun** (isteğe bağlı) | Debian/Ubuntu bir VPS'te: `curl -fsSL https://raw.githubusercontent.com/attaberuku/sideroute/main/server/install.sh \| sudo bash` <br>Eşleştirme kodunu (ve QR kodunu) yazdırır. |
 
 Sonra:
@@ -63,7 +63,7 @@ Sonra:
   programı tünele al*'ı seç.
 - **KDE Plasma:** **`Meta+Alt+V`**'ye bas ya da başlık çubuğuna sağ tıkla → *Route through
   Sideroute*.
-- **Herhangi bir Linux masaüstü:** `sideroute toggle firefox`.
+- **Herhangi bir Linux masaüstü:** Uygulamalar menüsünden **Sideroute**’u aç → *Çalışan bir programı tünele al*. Çıkarmak için tüneldeki programa tıkla.
 
 Çalıştığını kontrol etmek için tüneldeki bir tarayıcıda https://www.cloudflare.com/cdn-cgi/trace
 adresini aç. WARP'ta `warp=on` yazar; kendi sunucunda `ip=` sunucunun adresini gösterir.
@@ -110,7 +110,7 @@ flowchart LR
 İstediğin zaman geçiş yapabilirsin:
 
 - **Windows:** simge menüsünden *Cloudflare WARP kullan* ya da *Sunucumla eşleştir*.
-- **Linux:** `sideroute pair`.
+- **Linux:** Sideroute → *Cloudflare WARP kullan* veya *Sunucumla eşleştir*. Kodu yapıştır ve masaüstündeki parola penceresinden onayla.
 
 ## Kullanım
 
@@ -141,11 +141,26 @@ sideroute run discord         # bir programı doğrudan tünelin içinde başlat
 sideroute status              # tünel durumu ve içindeki uygulamalar
 sideroute off                 # tüm uygulamaları geri al ve tüneli kapat
 sideroute pair                # bir sunucuyla eşleştir ya da WARP için Enter
+sideroute report              # IP adresleri gizlenmiş bağlantı raporu
+sideroute uninstall           # istemciyi, yerel anahtarları ve eşleştirmeyi kaldır
 ```
 
-Gereksinimler: systemd ve cgroup v2 (güncel tüm dağıtımlarda var), x86_64 veya aarch64. KDE Plasma
-6'da pencere menüsü girdisi ve `Meta+Alt+V` kısayolu gelir. Kısayolu Sistem Ayarları → Kısayollar
-→ KWin'den değiştirebilirsin.
+Kurucu, systemd, cgroup v2, sudo ve grafik polkit aracısı bulunan, yazılabilir Debian/Ubuntu,
+Fedora, Arch ve openSUSE sistemlerini hedefler (x86_64 veya aarch64). PyQt6 dahil gerekli
+dağıtım paketlerini kurar. Bilgisayar başına tek masaüstü hesabı, sunucu için ayrı bir makine
+kullan. Eşleştirmeyi koruyarak güncellemek için aynı komutu tekrar çalıştır. WARP kaydını
+atlamak için sondaki `bash` yerine `bash -s -- --no-pair` yaz. Kaldırma işlemi dağıtım paketlerini
+silmez. Kendi sunucunu kullanıyorsan cihazın yetkisini sunucudan da kaldır.
+
+Desteklenen masaüstlerinde oturum açınca tepsi simgesi görünür. Standart GNOME’da uygulama
+penceresini kullan. Plasma 6’da **Meta+Alt+V** ve başlık çubuğu menüsü de var. Pencereyi
+kapatınca yönlendirme sürer. *Çık* tüm programları doğrudan bağlantıya döndürür.
+
+Seçim, çalışan programı ve alt süreçlerini kapsar. Tamamen kapatıp yeniden açarsan tekrar seç.
+İlk bağlantıdan itibaren tüneli kullanmak için `sideroute run` ile başlat. Canlı geçişte bazı açık
+bağlantılar kapanmayabilir. Flatpak, Snap ve AppImage uygulamalarında ayrı ağ ad alanları, erişim
+kısıtlamaları ve harici ağ servisleri geçişi engelleyebilir. Çıkış adresini uygulamada doğrula.
+Tünel açıkken başka VPN kullanmaktan veya nftables kurallarını silmekten kaçın.
 
 ### Sunucun
 
@@ -201,7 +216,9 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
   (doğrudan tünelden, Sideroute'un proxy'sinden ve tünelsiz) ve tüneldeki programların bağlantılarından
   tüneli atlayan olup olmadığının kontrolü var; kayıtlar da ekli. Bir sorun bildirirken ekle; kendi
   IP adresin raporda gizlenir.
-- **Linux:** `sideroute status`; yardımcının mesajları `journalctl --user -u sideroute` içinde.
+- **Linux:** *Sorun giderme raporu* veya `sideroute report`, doğrudan ve etkin tünel üzerinden
+  Cloudflare’a giden HTTPS isteklerini karşılaştırır. Adresleri, adları, anahtarları ve ham günlükleri
+  içermez. WARP kurulamazsa pencereden yeniden dene veya kendi sunucunla eşleştir.
 - **Tünele alınan bir uygulama yüklenmiyorsa:** onu tamamen kapat (bildirim alanından da) ve listede
   dururken yeniden aç.
 
@@ -219,7 +236,7 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
 - **Yetkiler.**
   - Linux'ta root gerektiren ağ kurulumunu `sideroute-helper` yapar. Bir sudoers kuralı yalnızca
     onun `up`, `down`, `status` ve `kill-sockets` komutlarını şifresiz çalıştırmaya izin verir;
-    eşleştirme şifre ister.
+    masaüstünde eşleştirme için polkit parola ister.
   - Yardımcı aldığı her şeyi doğrular: sunucudan gelen değerler `wg`/`ip`/`nft`'ye ulaşmadan önce
     kontrol edilir, süreç numaraları da çağıran kullanıcıya ait olmalıdır.
   - Windows'ta tepsi uygulaması zamanlanmış bir görevle yönetici olarak çalışır.
@@ -256,7 +273,6 @@ Sideroute yeni bir proje (v0.1).
 - Kod imzalı Windows sürümleri.
 - Windows'ta DNS'in de tünelden geçmesi.
 - Tünel içinde IPv6.
-- GNOME entegrasyonu.
 - Arm64 Windows sürümü.
 
 Fikirler ve katkılar memnuniyetle karşılanır.

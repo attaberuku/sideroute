@@ -15,6 +15,7 @@
 #   --uninstall       remove sideroute (keeps the pairing in /etc/sideroute)
 #   --purge           with --uninstall: also forget the pairing and the private key
 set -euo pipefail
+DESKTOP_LOCALE="${LC_ALL:-}"
 export LC_ALL=C   # stable command output and regex ranges in any locale
 
 REPO="${SIDEROUTE_REPO:-attaberuku/sideroute}"
@@ -222,5 +223,5 @@ say "Open Sideroute from your applications menu and choose a running program. Cl
 if [ "$KDE" = 1 ]; then echo "KDE Plasma: Meta+Alt+V toggles the active window."; fi
 echo "Run this installer again to upgrade. To remove Sideroute and its pairing, run sideroute uninstall."
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-    nohup /usr/bin/python3 -I "$SHARE/desktop.py" </dev/null >/dev/null 2>&1 &
+    LC_ALL="$DESKTOP_LOCALE" nohup /usr/bin/python3 -I "$SHARE/desktop.py" </dev/null >/dev/null 2>&1 &
 fi
