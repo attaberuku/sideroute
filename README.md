@@ -39,12 +39,13 @@ The tunnel can end at:
 - **One-step setup.** On Windows a regular installer. On Linux and on the server, one command each,
   plus one pairing code (or none with WARP).
 - **Tunnel protection.**
-  - A kill switch: if the tunnel drops, tunneled apps go offline instead of going around it.
-  - IPv6 is blocked for tunneled apps.
+  - If the tunnel drops, redirected connections fail. On Windows this requires active
+    ProxiFyre filtering. Programs can connect directly during startup or filter restarts.
+  - The filter blocks new IPv6 connections for selected apps. See the limitations below.
   - LAN addresses (printers, NAS) stay local.
 - **Secure pairing.** Keys are generated on your device, the private key never leaves it, and the
   pairing code pins the server's certificate.
-- **Fits in.** A notification-area icon and a hotkey on Windows. A Linux desktop window and tray menu, plus a
+- **Fits in.** A native window, tray icon and hotkey on Windows. A Linux desktop window and tray menu, plus a
   window-menu entry and hotkey on KDE Plasma.
 - **Small and open.** Written in Rust, built on WireGuard, dual-licensed MIT / Apache-2.0.
 
@@ -52,14 +53,14 @@ The tunnel can end at:
 
 | | |
 |---|---|
-| **Windows 10/11** | Download **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)** and run it. Choose *Cloudflare WARP* or paste your server's code, then *Install*. |
+| **Windows 10/11** | Download **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)** and run it. Choose *Install* for free WARP, or *Advanced options* to enter a server code. |
 | **Linux** | `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh \| bash` <br>Enter your password. WARP is set up automatically. |
 | **Own server** (optional) | On a Debian/Ubuntu VPS: `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh \| sudo bash` <br>It prints the pairing code (and a QR code). |
 
 Then:
 
-- **Windows:** press **`Ctrl+Alt+V`** in a program, or use the tray icon's menu → *Route a running
-  program*.
+- **Windows:** choose **Finish**. In Sideroute, find a running program and click **Off** to
+  turn the tunnel on for it. Click **On** to switch back to direct.
 - **KDE Plasma:** press **`Meta+Alt+V`**, or right-click the title bar → *Route through Sideroute*.
 - **Linux, any desktop:** open the app you want to use, then open **Sideroute** from Applications. Check the app under **Off**. It moves to **On** and stays saved. Uncheck it to connect directly.
 
@@ -88,8 +89,8 @@ flowchart LR
 - **Windows.**
   - A WireGuard adapter (wireguard-nt) carries the tunnel.
   - ProxiFyre redirects the chosen programs to a small SOCKS5 server inside Sideroute.
-  - That server sends their connections out pinned to the tunnel adapter. Nothing else on the
-    system uses the adapter.
+  - That server pins outgoing connections to the tunnel adapter. Windows normally prefers
+    the physical adapter for other traffic.
 - **Pairing.** The server's one-time code carries its address, a secret and its TLS certificate
   fingerprint. The client sends only its WireGuard public key and gets back the tunnel settings.
   Details are in [docs/PROTOCOL.md](docs/PROTOCOL.md). WARP mode registers a device through
@@ -114,11 +115,15 @@ You can switch any time:
 
 ### Windows
 
-- **Ctrl+Alt+V** moves the program of the active window into the tunnel, or back. A notification
-  confirms it.
-- **Tray icon:** grey when idle, green while programs are tunneled, amber when the tunnel has a
-  problem. Its tooltip lists the tunneled programs.
-- **Menu:**
+- Open **Sideroute** from Start or left-click its tray icon. The window shows connection
+  status, saved programs and a searchable list of open programs. Closing it keeps Sideroute
+  running. **Details** shows the covered paths and processes. Live Internet IPv4 TCP
+  routes are estimates by destination. Two programs talking to the same address and port
+  can be confused. UDP is not listed. **Details → More** contains connection settings,
+  the troubleshooting report, updates and Quit.
+- **Ctrl+Alt+V** toggles the active window's program.
+- **Tray icon:** grey when idle, green while programs are tunneled, amber for a connection problem.
+- **Right-click menu:**
   - the status line and traffic;
   - the programs in the tunnel (click one to remove it);
   - *Route a running program*;
@@ -126,9 +131,19 @@ You can switch any time:
   - *Check for updates* checks GitHub on request and offers to open the download page. It never installs updates.
   - *Troubleshooting report*;
   - *Quit*. Quitting switches every program back to direct.
-- Selection applies to **every process with the same executable name**. Sideroute remembers
-  selections and detected helpers. A newly launched helper can connect directly before discovery,
-  and short-lived helpers may be missed. Shared helper names can affect other apps.
+- Selecting an app in a recognized installation folder routes **all executables in that
+  folder and its subfolders**. This includes updaters and renamed helpers from the first
+  request while the filter is active. Discord's version folders share one rule. Store apps
+  use the package name prefix across versions (all publishers with that name).
+- Unknown layouts and shared locations use the executable path. ProxiFyre matches paths
+  by substring, so a path ending in `Test.exe` can also match `Test.exe2.exe`. An old
+  name-only selection still matches every copy until Sideroute sees one unique running
+  path. Select the specific app again if needed.
+- Helpers outside the folder can connect directly before discovery or be missed entirely.
+  A remembered helper path affects every caller. Shared WebView2 processes outside the
+  app folder are excluded from automatic discovery because the filter cannot select by parent.
+- WireGuardNT binds a UDP port. Setup blocks unsolicited inbound UDP for the installed
+  Sideroute executable in Windows Firewall and removes this rule on uninstall.
 - Setup needs Internet access. If ProxiFyre is missing, setup downloads version 2.6.4 from GitHub
   and verifies the pinned SHA-256 before starting it. If GitHub is blocked, install that version
   separately, then run setup again. Updates keep your current pairing by default.
@@ -276,10 +291,13 @@ A VPN that captures all traffic on the same computer has not been tested togethe
     and process IDs must belong to the calling user.
   - On Windows, the tray app runs elevated through a scheduled task.
 - **Kill switch.**
-  - Tunneled traffic can only leave through the tunnel.
+  - On Linux, tunneled traffic can only leave through the tunnel.
   - On Windows, while ProxiFyre is filtering, redirected connections fail if the tray or tunnel
-    stops. *Quit* restores direct access. This does not cover boot before filtering starts,
-    filter restarts, existing IPv6 sessions, unidentified processes or fragmented IPv6 datagrams.
+    stops. *Quit* restores direct access. Selected programs **can connect directly** before
+    filtering starts at sign-in, while rules restart after a selection change, or if ProxiFyre
+    crashes until recovery. Reconnecting established IPv4 TCP sessions cannot undo traffic
+    already sent. Existing IPv6 sessions, unidentified processes and fragmented IPv6 datagrams
+    are also outside this protection.
     [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md) blocks
     ordinary IPv6 destinations for selected apps so they can fall back to IPv4.
 - **DNS.**

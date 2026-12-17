@@ -39,13 +39,13 @@ Tünelin çıkış noktası iki yerden biri olabilir:
 - **Tek adımda kurulum.** Windows'ta sıradan bir kurulum programı. Linux'ta ve sunucuda tek komut,
   artı bir eşleştirme kodu (WARP'ta o da yok).
 - **Tünel koruması.**
-  - Kill switch var: tünel düşerse tüneldeki uygulamalar başka yoldan çıkmak yerine çevrimdışı
-    kalır.
-  - Tüneldeki uygulamalar için IPv6 engellenir.
+  - Tünel düşerse yönlendirilen bağlantılar kesilir. Windows’ta bunun için ProxiFyre filtresinin
+    çalışması gerekir. Açılışta veya filtre yeniden başlarken programlar doğrudan bağlanabilir.
+  - Filtre, seçilen uygulamaların yeni IPv6 bağlantılarını engeller. Sınırlamalar aşağıda.
   - Yerel ağ adresleri (yazıcı, NAS) yerelde kalır.
 - **Güvenli eşleştirme.** Anahtarlar cihazında üretilir, özel anahtar cihazdan hiç çıkmaz.
   Eşleştirme kodu sunucunun sertifikasını sabitler.
-- **Sistemine uyar.** Windows'ta bildirim alanı simgesi ve kısayol. Linux’ta uygulama penceresi ve
+- **Sistemine uyar.** Windows'ta uygulama penceresi, simge ve kısayol. Linux’ta uygulama penceresi ve
   sistem tepsisi, KDE Plasma’da ayrıca pencere menüsü ve kısayol.
 - **Küçük ve açık.** Rust ile yazıldı, WireGuard üzerine kurulu, MIT / Apache-2.0 çift lisanslı.
 
@@ -53,14 +53,14 @@ Tünelin çıkış noktası iki yerden biri olabilir:
 
 | | |
 |---|---|
-| **Windows 10/11** | **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)**'yi indir ve çalıştır. *Cloudflare WARP*'ı seç ya da sunucunun kodunu yapıştır, sonra *Kur*. |
+| **Windows 10/11** | **[SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest)**'yi indir ve çalıştır. Ücretsiz WARP için *Kur*’u, sunucu kodu için *Gelişmiş seçenekler*’i seç. |
 | **Linux** | `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-client.sh \| bash` <br>Parolanı gir. WARP otomatik olarak kurulur. |
 | **Kendi sunucun** (isteğe bağlı) | Debian/Ubuntu bir VPS'te: `curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/install-server.sh \| sudo bash` <br>Eşleştirme kodunu (ve QR kodunu) yazdırır. |
 
 Sonra:
 
-- **Windows:** bir programdayken **`Ctrl+Alt+V`**'ye bas ya da simgenin menüsünden *Çalışan bir
-  programı tünele al*'ı seç.
+- **Windows:** **Bitir**’i seç. Sideroute’ta çalışan programı bul ve **Kapalı**’ya tıklayarak
+  tüneli aç. Doğrudan bağlantıya dönmek için **Açık**’a tıkla.
 - **KDE Plasma:** **`Meta+Alt+V`**'ye bas ya da başlık çubuğuna sağ tıkla → *Route through
   Sideroute*.
 - **Herhangi bir Linux masaüstü:** Önce kullanacağın uygulamayı, ardından **Sideroute**’u aç. **Kapalı** listesinden uygulamayı işaretle. Seçimin kaydedilir ve uygulama **Açık** listesine taşınır. Doğrudan bağlantı için işareti kaldır.
@@ -90,8 +90,8 @@ flowchart LR
 - **Windows.**
   - Tüneli bir WireGuard bağdaştırıcısı (wireguard-nt) taşır.
   - ProxiFyre, seçilen programları Sideroute içindeki küçük bir SOCKS5 sunucusuna yönlendirir.
-  - Bu sunucu bağlantıları yalnızca tünel bağdaştırıcısından dışarı çıkarır. Sistemde başka hiçbir
-    şey bu bağdaştırıcıyı kullanmaz.
+  - Bu sunucu bağlantıları tünel bağdaştırıcısına sabitler. Windows diğer trafik için normalde
+    fiziksel bağdaştırıcıyı tercih eder.
 - **Eşleştirme.** Sunucunun tek kullanımlık kodu adresini, bir gizli değeri ve TLS sertifikasının
   parmak izini taşır. İstemci yalnızca WireGuard açık anahtarını gönderir ve tünel ayarlarını
   alır. Ayrıntılar [docs/PROTOCOL.md](docs/PROTOCOL.md)'de. WARP modunda ise Cloudflare'in kendi
@@ -116,11 +116,15 @@ flowchart LR
 
 ### Windows
 
-- **Ctrl+Alt+V**, etkin penceredeki programı tünele alır ya da geri çıkarır. Bir bildirim bunu
-  onaylar.
-- **Simge:** boştayken gri, tünelde program varken yeşil, tünelde sorun varken turuncu. Üzerine
-  gelince tüneldeki programları listeler.
-- **Menü:**
+- Başlat’tan **Sideroute**’u aç veya bildirim alanındaki simgesine sol tıkla. Pencerede
+  bağlantı durumu, kayıtlı programlar ve açık programlarda arama kutusu var. Pencereyi
+  kapatsan da Sideroute çalışır. **Ayrıntılar**, kapsanan yolları ve işlemleri gösterir.
+  Canlı IPv4 TCP internet bağlantılarının yolu hedefe göre tahmin edilir. Aynı adrese ve
+  bağlantı noktasına bağlanan programlar karışabilir. UDP listelenmez. Bağlantı ayarları,
+  sorun giderme raporu, güncelleme ve çıkış **Ayrıntılar → Diğer** menüsünde.
+- **Ctrl+Alt+V**, etkin penceredeki programı tünele alır ya da geri çıkarır.
+- **Simge:** boştayken gri, tünelde program varken yeşil, bağlantı sorununda turuncu.
+- **Sağ tık menüsü:**
   - durum satırı ve trafik;
   - tüneldeki programlar (çıkarmak için tıkla);
   - *Çalışan bir programı tünele al*;
@@ -128,9 +132,19 @@ flowchart LR
   - *Güncellemeleri denetle* seçildiğinde GitHub kontrol edilir ve yeni sürüm varsa indirme sayfasını açman önerilir. Otomatik kurulum yapılmaz.
   - *Sorun giderme raporu*;
   - *Çık*. Çıkınca tüm programlar doğrudan bağlantıya döner.
-- Seçim **aynı .exe adına sahip tüm işlemleri** kapsar. Seçimler ve algılanan yardımcı programlar
-  hatırlanır. Yeni açılan bir yardımcı program algılanana kadar doğrudan bağlanabilir. Kısa ömürlü
-  işlemler gözden kaçabilir. Ortak yardımcı program adları başka uygulamaları da etkileyebilir.
+- Bilinen bir kurulum klasöründen program seçtiğinde **klasördeki ve alt klasörlerindeki
+  tüm programlar** tünele girer. Filtre etkinken güncelleyiciler ve adı değişen yardımcılar
+  ilk istekten itibaren kapsanır. Discord’un sürüm klasörleri tek kuralı paylaşır. Mağaza
+  uygulamalarında paket adı sürümler boyunca geçerlidir (aynı adı kullanan tüm yayıncılar).
+- Tanınmayan veya ortak konumlarda dosya yolu kullanılır. ProxiFyre yol içinde arama yapar.
+  Bu yüzden sonu `Test.exe` olan bir yol `Test.exe2.exe` ile de eşleşebilir. Sadece adla
+  kaydedilmiş eski bir seçim, tek bir çalışan dosya yolu bulunana kadar tüm kopyaları
+  kapsar. Gerekirse ilgili uygulamayı yeniden seç.
+- Klasör dışındaki yardımcılar algılanana kadar doğrudan bağlanabilir veya hiç algılanmayabilir.
+  Kaydedilen yardımcı yolu tüm çağıranları etkiler. Filtre üst işleme göre seçim yapamadığı
+  için klasör dışındaki ortak WebView2 işlemleri otomatik olarak eklenmez.
+- WireGuardNT bir UDP bağlantı noktası kullanır. Kurulum Windows Güvenlik Duvarı’nda kurulu
+  Sideroute için dışarıdan başlatılan UDP trafiğini engeller. Kaldırma işlemi bu kuralı siler.
 - Kurulum internet erişimi gerektirir. ProxiFyre eksikse 2.6.4 sürümü GitHub’dan indirilir ve
   çalıştırılmadan önce SHA-256 değeri doğrulanır. GitHub engelliyse bu sürümü ayrıca kurup
   kurulumu yeniden çalıştır. Güncelleme varsayılan olarak eşleştirmeyi korur.
@@ -279,11 +293,13 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
     kontrol edilir, süreç numaraları da çağıran kullanıcıya ait olmalıdır.
   - Windows'ta tepsi uygulaması zamanlanmış bir görevle yönetici olarak çalışır.
 - **Kill switch.**
-  - Tüneldeki trafik yalnızca tünelden çıkabilir.
+  - Linux’ta tüneldeki trafik yalnızca tünelden çıkabilir.
   - Windows’ta ProxiFyre filtreleme yaparken simge uygulaması veya tünel durursa yönlendirilen
-    bağlantılar kesilir. *Çık* doğrudan bağlantıyı geri getirir. Açılışta filtreleme başlamadan önce,
-    filtre yeniden başlarken, mevcut IPv6 oturumlarında, tanımlanamayan işlemlerde ve parçalanmış
-    IPv6 paketlerinde bu koruma yoktur. [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md)
+    bağlantılar kesilir. *Çık* doğrudan bağlantıyı geri getirir. Oturum açarken filtre başlamadan önce,
+    seçim değişince filtre yeniden başlarken veya ProxiFyre çöktükten sonra düzelene kadar seçilen
+    programlar **doğrudan bağlanabilir**. IPv4 TCP bağlantılarını yenilemek gönderilmiş verileri geri
+    alamaz. Mevcut IPv6 oturumlarında, tanımlanamayan işlemlerde ve parçalanmış IPv6 paketlerinde
+    bu koruma yoktur. [ProxiFyre](https://github.com/wiresock/proxifyre/blob/v2.6.4/docs/configuration.md)
     normal IPv6 bağlantılarını engeller ve seçilen uygulamalar IPv4’e dönebilir.
 - **DNS.**
   - Linux'ta tüneldeki bir uygulamanın kendi gönderdiği DNS sorguları tünelden gider.

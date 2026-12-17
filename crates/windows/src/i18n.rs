@@ -6,7 +6,11 @@ use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 
 fn turkish() -> bool {
     static T: OnceLock<bool> = OnceLock::new();
-    *T.get_or_init(|| unsafe { GetUserDefaultUILanguage() } & 0x3ff == 0x1f) // LANG_TURKISH
+    *T.get_or_init(|| match std::env::var("SIDEROUTE_LANG").as_deref() {
+        Ok("tr") => true,
+        Ok("en") => false,
+        _ => (unsafe { GetUserDefaultUILanguage() } & 0x3ff) == 0x1f,
+    }) // LANG_TURKISH
 }
 
 /// Picks the text for the current language.
