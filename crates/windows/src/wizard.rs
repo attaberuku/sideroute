@@ -204,8 +204,8 @@ fn build(ui: &mut Ui) {
     set_checked(ui.autostart, true);
     y += 36;
     let note = if reinstall {
-        t("Sideroute is already installed; this updates it. Your programs list is kept.",
-          "Sideroute zaten kurulu; bu kurulum onu günceller. Program listen korunur.")
+        t("Sideroute is already installed; this updates it. Your selected apps are kept.",
+          "Sideroute zaten kurulu; bu kurulum onu günceller. Uygulama listen korunur.")
     } else {
         t("Downloads ProxiFyre and installs its network driver. WARP terms apply if selected.",
           "ProxiFyre indirilir ve ağ sürücüsü kurulur. WARP seçilirse kullanım koşulları geçerlidir.")
@@ -221,9 +221,9 @@ fn build(ui: &mut Ui) {
     ui.install = control(ui, "BUTTON", label, body | BS_DEFPUSHBUTTON | WS_TABSTOP | WS_GROUP, 0, ID_INSTALL, W - MARGIN - 230, by, 110, 32, ui.font);
     ui.cancel = control(ui, "BUTTON", t("Cancel", "İptal"), body | BS_PUSHBUTTON | WS_TABSTOP, 0, ID_CANCEL, W - MARGIN - 110, by, 110, 32, ui.font);
     let summary = if paired {
-        t("Keep your current connection and selected programs.", "Mevcut bağlantın ve seçtiğin programlar korunacak.")
+        t("Keep your current connection and selected apps.", "Mevcut bağlantın ve seçtiğin uygulamalar korunacak.")
     } else {
-        t("Use Cloudflare WARP for free. Choose which programs to connect after setup.", "Cloudflare WARP ücretsizdir. Kurulumdan sonra hangi programların bağlanacağını seç.")
+        t("Use Cloudflare WARP for free. Choose which apps to connect after setup.", "Cloudflare WARP ücretsizdir. Kurulumdan sonra hangi uygulamaların bağlanacağını seç.")
     };
     ui.simple=vec![
         control(ui,"STATIC",summary,0,0,0,x,HEADER+28,cw,58,ui.bold),
@@ -269,7 +269,7 @@ fn paint_header(hwnd: HWND, dc: HDC, ui: &Ui) {
         DrawTextW(dc, wide("Sideroute").as_ptr(), -1, &mut r, DT_LEFT | DT_SINGLELINE);
         SelectObject(dc, ui.font as _);
         let mut r = RECT { left: s(MARGIN + 68, d), top: s(56, d), right: s(W - MARGIN, d), bottom: s(80, d) };
-        let sub = t("Per-app VPN: the programs you choose go through the tunnel", "Uygulama bazlı VPN: seçtiğin programlar tünelden geçer");
+        let sub = t("Per-app VPN: the apps you choose go through the tunnel", "Uygulama bazlı VPN: seçtiğin uygulamalar tünelden geçer");
         DrawTextW(dc, wide(sub).as_ptr(), -1, &mut r, DT_LEFT | DT_SINGLELINE);
         SelectObject(dc, old);
     }
@@ -327,8 +327,8 @@ fn finish_text(paired: &str) -> String {
         s.push_str("\n\n");
     }
     s.push_str(t(
-        "Choose Finish to open Sideroute. Turn on the programs you want in the tunnel. You can reopen Sideroute from Start or the tray icon.",
-        "Sideroute’u açmak için Bitir’i seç. Tünelden bağlanmasını istediğin programları aç. Sideroute’u Başlat menüsünden veya bildirim alanındaki simgeden tekrar açabilirsin.",
+        "Choose Finish to open Sideroute. Turn on the apps you want in the tunnel. You can reopen Sideroute from Start or the tray icon.",
+        "Sideroute’u açmak için Bitir’i seç. Tünelden bağlanmasını istediğin uygulamaları aç. Sideroute’u Başlat menüsünden veya bildirim alanındaki simgeden tekrar açabilirsin.",
     ));
     s
 }

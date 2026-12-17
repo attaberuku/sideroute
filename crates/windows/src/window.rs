@@ -121,9 +121,9 @@ fn refresh(hwnd: HWND) {
         hwnd,
         HINT,
         if query.is_empty() {
-            t("Open a program to see it here.", "Burada görmek için bir program aç.")
+            t("Open an app to see it here.", "Burada görmek için bir uygulama aç.")
         } else {
-            t("No matching programs", "Eşleşen program yok")
+            t("No matching apps", "Eşleşen uygulama yok")
         },
     );
 }
@@ -420,7 +420,7 @@ fn create(tray: HWND) -> HWND {
         );
         add(
             "STATIC",
-            t("Tunnel on · saved programs", "Tünel açık · kayıtlı programlar"),
+            t("Using Sideroute", "Sideroute kullananlar"),
             TITLE1,
             20,
             78,
@@ -433,7 +433,7 @@ fn create(tray: HWND) -> HWND {
         let y = 104 + split;
         add(
             "STATIC",
-            t("Route a running program", "Çalışan bir programı tünele al"),
+            t("Other running apps", "Çalışan diğer uygulamalar"),
             TITLE2,
             20,
             y + 16,
@@ -457,15 +457,15 @@ fn create(tray: HWND) -> HWND {
             search,
             0x1501,
             1,
-            wide(t("Find a program…", "Program ara…")).as_ptr() as _,
+            wide(t("Find an app…", "Uygulama ara…")).as_ptr() as _,
         );
         for (id, top, ht) in [(SAVED, 104, split), (RUNNING, y + 82, height - y - 100)] {
             add(
                 "STATIC",
                 if id == SAVED {
                     t(
-                        "Choose a program below to keep it in the tunnel.",
-                        "Tünelde kalması için aşağıdan bir program seç.",
+                        "Choose an app below to use Sideroute.",
+                        "Sideroute ile bağlanmak için aşağıdan bir uygulama seç.",
                     )
                 } else {
                     ""
