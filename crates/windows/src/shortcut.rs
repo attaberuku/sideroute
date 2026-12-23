@@ -100,11 +100,8 @@ pub use native::*;
 mod native {
     use super::*;
     use crate::{i18n::t, state};
-    use std::{cell::RefCell, fs, ptr::null_mut};
-    use windows_sys::Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
-        UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-    };
+    use std::{cell::RefCell, fs};
+    use windows_sys::Win32::{Foundation::HWND, UI::Input::KeyboardAndMouse::*};
 
     thread_local! { static ACTIVE: RefCell<Binding> = RefCell::default(); }
     const FILE: &str = "shortcut.txt";
@@ -210,82 +207,22 @@ mod native {
         })
     }
 
-    // Windows swallows even raw input for another program's global shortcut.
-    // Only while the user is recording, intercept a chord before dispatch.
-    // Never inspect input to other windows or perform I/O in this callback.
-    pub const RECORDED: u32 = WM_APP + 33;
-    thread_local! {
-        static RECORDER: std::cell::Cell<(HWND,HHOOK)> = const { std::cell::Cell::new((null_mut(), null_mut())) };
-    }
-    pub fn listen(window: Option<HWND>) -> bool {
-        let (_, previous) = RECORDER.replace((null_mut(), null_mut()));
-        if !previous.is_null() {
-            unsafe {
-                UnhookWindowsHookEx(previous);
-            }
-        }
-        if let Some(h) = window {
-            let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(chord), null_mut(), 0) };
-            if hook.is_null() {
-                return false;
-            }
-            RECORDER.set((h, hook));
-        }
-        true
-    }
-
-    unsafe extern "system" fn chord(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-        let (h, _) = RECORDER.get();
-        if code != HC_ACTION as i32
-            || !matches!(wp as u32, WM_KEYDOWN | WM_SYSKEYDOWN)
-            || h.is_null()
-            || unsafe { GetForegroundWindow() } != h
-        {
-            return unsafe { CallNextHookEx(null_mut(), code, wp, lp) };
-        }
-        let vk = unsafe { (*(lp as *const KBDLLHOOKSTRUCT)).vkCode } as u16;
-        if matches!(
-            vk,
-            VK_LCONTROL
-                | VK_RCONTROL
-                | VK_LMENU
-                | VK_RMENU
-                | VK_LSHIFT
-                | VK_RSHIFT
-                | VK_LWIN
-                | VK_RWIN
-                | VK_ESCAPE
-                | VK_TAB
-                | VK_RETURN
-        ) {
-            return unsafe { CallNextHookEx(null_mut(), code, wp, lp) };
-        }
-        let down = |vk: u16| unsafe { GetAsyncKeyState(vk as _) < 0 };
-        let mods = [
-            (VK_CONTROL, CTRL),
-            (VK_SHIFT, SHIFT),
-            (VK_MENU, ALT),
-            (VK_LWIN, 8),
-            (VK_RWIN, 8),
-        ]
-        .into_iter()
-        .filter(|(vk, _)| down(*vk))
-        .fold(0, |m, (_, flag)| m | flag);
-        let flags = if down(VK_RMENU) { 16 } else { mods };
-        unsafe {
-            PostMessageW(h, RECORDED, flags as _, vk as _);
-        }
-        1
-    }
-
-    pub fn capture(wp: WPARAM, lp: LPARAM) -> Result<Key, &'static str> {
-        let k = Key(wp as u32, lp as u32);
-        if wp == 16 {
-            Err(t(
+    // Read the modifier state associated with this queued key message. A
+    // registered global hotkey may never reach the focused control.
+    pub fn capture(vk: u16) -> Result<Key, &'static str> {
+        let down = |key: u16| unsafe { GetKeyState(key as _) < 0 };
+        if down(VK_RMENU) {
+            return Err(t(
                 "AltGr is for typing. Use left Alt or Ctrl.",
                 "AltGr yazı yazmak içindir. Sol Alt veya Ctrl kullan.",
-            ))
-        } else if !k.valid() {
+            ));
+        }
+        let mods = [(VK_CONTROL, CTRL), (VK_SHIFT, SHIFT), (VK_MENU, ALT)]
+            .into_iter()
+            .filter(|(key, _)| down(*key))
+            .fold(0, |m, (_, flag)| m | flag);
+        let k = Key(mods, vk.into());
+        if down(VK_LWIN) || down(VK_RWIN) || !k.valid() {
             Err(t(
                 "Use Ctrl or Alt with a letter, digit or F1–F11. Avoid system shortcuts.",
                 "Ctrl veya Alt ile bir harf, rakam ya da F1–F11 kullan. Sistem kısayollarından kaçın.",

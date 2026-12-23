@@ -238,8 +238,8 @@ class Shortcut:
             self.sync()
             return
         dialog, layout = self.window.dialog(self.title, 470)
-        prompt = QLabel(t("Which shortcut should toggle the VPN for the active app?",
-                          "Etkin uygulamanın VPN kısayolu ne olsun?"))
+        prompt = QLabel(t("These keys turn the VPN on or off for the app you’re using.",
+                          "Bu tuşlar o anda kullandığın uygulama için VPN’i açıp kapatır."))
         if self.portal:
             prompt.setText(t("Open Sideroute to choose an app. Your desktop confirms the shortcut.",
                              "Uygulama seçmek için Sideroute’u aç. Kısayolu masaüstünde onayla."))
@@ -253,7 +253,7 @@ class Shortcut:
         line.addWidget(custom)
         line.addStretch()
         choice = current if current and current != RECOMMENDED else ""
-        record = t("Record shortcut", "Tuşları seç")
+        record = t("Choose keys", "Tuşları seç")
         hint = t("You can change this later in Advanced options.", "Daha sonra Gelişmiş seçeneklerden değiştirebilirsin.")
         message = QLabel(hint)
         message.setWordWrap(True)

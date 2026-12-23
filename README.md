@@ -57,12 +57,14 @@ curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/inst
 On either system, press **Tab** to reach a list, use the arrow keys to pick an app and press **Space** to change its switch.
 
 **Quick menu** — Click the tray icon with either mouse button. Click an app to switch the VPN on or off
-for the whole app. Checked apps come first. **Open Sideroute** takes you to the full list and search.
+for the whole app. Once you select an app, **Running apps** becomes **Other running apps** in both
+the menu and the window. Checked apps come first. **Open Sideroute** takes you to the full list and search.
 
-**VPN shortcut** — On first launch, press **Continue** for the suggested keys, record your own or choose
-**No shortcut**. Change it later under **Advanced options → VPN shortcut**. Updates keep your choice.
+**VPN shortcut** — These keys turn the VPN on or off for the app you’re using. On first launch, press
+**Continue** for the suggested keys, **Choose keys** to pick your own or **No shortcut** to skip it.
+Change it later under **Advanced options → VPN shortcut**. Updates keep your choice.
 Windows suggests **Ctrl+Shift+F10**. Plasma 6 and supported X11 desktops suggest **Meta+Alt+V**.
-Press your chosen keys while using an app to switch that app in or out of the VPN.
+On other Wayland desktops with shortcut support, the keys open the app list instead.
 
 To check WARP, open [Cloudflare’s connection details](https://www.cloudflare.com/cdn-cgi/trace)
 in your selected browser. Look for `warp=on`. If you use your own server, look for its address next to `ip=`.
@@ -139,7 +141,10 @@ You can switch any time:
   routes are estimates by destination. Two apps talking to the same address and port
   can be confused. UDP is not listed. **Advanced options** contains connection settings,
   the troubleshooting report, updates and Quit.
-- Upgrading from 0.3.2 keeps **Ctrl+Alt+V**. If that interferes with typing using AltGr, choose another shortcut.
+- On some laptops, hold **Fn** as well to use **F10**. Upgrading from 0.3.2 keeps **Ctrl+Alt+V**.
+  Choose different keys if they interfere with typing or another app.
+- Windows sends some shortcuts straight to the app that uses them. If nothing appears when
+  you press the keys in **Choose keys**, try another combination.
 - A grey dash means idle, an indigo arrow means routing and an orange exclamation mark signals a connection problem.
 - The tray menu shows status and traffic. **Advanced options** includes WARP, pairing with a code from the clipboard,
   the troubleshooting report and **Check for updates**. Checking opens the GitHub download page on request.

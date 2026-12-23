@@ -34,6 +34,8 @@ assert not window.grab().isNull()
 labels = (window.active_title.text(), window.available.accessibleName(), window.search.placeholderText())
 assert labels == ui.t(("Using Sideroute", "Other running apps", "Find an app…"),
                       ("Sideroute kullananlar", "Çalışan diğer uygulamalar", "Uygulama ara…"))
+assert labels[1] == window.available_title.text()
+assert labels[1] in [a.text() for a in window.menu.actions()]
 assert not window.findChildren(ui.QPlainTextEdit)
 assert {ui.DETAILS, ui.ADVANCED} <= {b.text() for b in window.findChildren(ui.QPushButton)}
 assert window.available.count() == 2
@@ -69,6 +71,9 @@ def render_apps():
     window.render(dict(health="connected", warp=True, active={}, available=rows.copy()))
     app.processEvents()
 render_apps()
+heading = ui.t("Running apps", "Çalışan uygulamalar")
+assert window.available_title.text() == window.available.accessibleName() == heading
+assert heading in [a.text() for a in window.menu.actions()]
 quick = [a for a in window.menu.actions() if a.isCheckable()]
 assert 0 < len(quick) <= 12
 assert len(quick[0].text()) < len(quick[0].toolTip())
@@ -92,6 +97,15 @@ assert window.isVisible()
 # An unavailable service cannot leave stale toggle actions behind.
 window.problem()
 assert not any(a.isCheckable() for a in window.menu.actions())
+
+# An uninstall can interrupt the Advanced options menu on Wayland.
+window.options.popup(window.mapToGlobal(window.rect().center()))
+app.processEvents()
+assert app.activePopupWidget() == window.options
+with patch.object(ui.QApplication, "exit") as leave:
+    window.stop()
+    leave.assert_called_once_with(0)
+assert not window.options.isVisible()
 
 # A conflict on Plasma must leave the old key in place without writing.
 backend = shortcuts.Plasma()

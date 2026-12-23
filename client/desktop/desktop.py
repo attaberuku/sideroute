@@ -645,6 +645,13 @@ class Desktop(QWidget):
 
     @pyqtSlot()
     def stop(self):
+        # Uninstall can arrive while a menu is open. Let the compositor
+        # unmap the popup before its parent surface disappears. Mutter 46
+        # can crash in meta_wayland_xdg_popup_unmap on abrupt disconnect.
+        popup = QApplication.activePopupWidget()
+        if popup is not None:
+            popup.close()
+            QApplication.sync()
         QApplication.exit(0)
 
     def closeEvent(self, event):

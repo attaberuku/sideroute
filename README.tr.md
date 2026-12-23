@@ -58,12 +58,15 @@ curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/inst
 Her iki sistemde de **Tab** ile listeye geçebilir, ok tuşlarıyla bir uygulama seçip **Boşluk** tuşuyla anahtarı açıp kapatabilirsin.
 
 **Hızlı menü** — Tepsi simgesine sol veya sağ tıkla. VPN’i uygulamanın tamamı için açmak veya kapatmak
-üzere adına tıkla. İşaretli uygulamalar en üstte. Tüm listeyi görmek ve arama yapmak için **Sideroute’u aç**’ı seç.
+üzere adına tıkla. İlk seçiminden sonra hem menüde hem pencerede **Çalışan uygulamalar** başlığı
+**Çalışan diğer uygulamalar** olur. İşaretli uygulamalar en üstte. Tüm liste için **Sideroute’u aç**’ı seç.
 
-**VPN kısayolu** — İlk açılışta önerilen tuşları kullanmak için **Devam et**’e tıkla. İstersen kendi tuşlarını
-seç veya **Kısayol kullanma**’yı işaretle. Seçimini **Gelişmiş seçenekler → VPN kısayolu** bölümünden
+**VPN kısayolu** — Bu tuşlar o anda kullandığın uygulama için VPN’i açıp kapatır. İlk açılışta öneriyi
+kabul etmek için **Devam et**’e, kendi kısayolunu belirlemek için **Tuşları seç**’e tıkla. İstersen
+**Kısayol kullanma**’yı işaretle. Seçimini **Gelişmiş seçenekler → VPN kısayolu** bölümünden
 değiştirebilirsin. Güncellemeler seçimini korur. Windows’ta **Ctrl+Shift+F10**, Plasma 6’da ve desteklenen
-X11 masaüstlerinde **Meta+Alt+V** önerilir. Uygulamadayken seçtiğin tuşlara basarak VPN’i açıp kapatabilirsin.
+X11 masaüstlerinde **Meta+Alt+V** önerilir. Kısayolu destekleyen diğer Wayland masaüstlerinde bu tuşlar
+uygulama listesini açar.
 
 WARP’ı denemek için seçtiğin tarayıcıda [bağlantı bilgilerini](https://www.cloudflare.com/cdn-cgi/trace) aç.
 `warp=on` yazıyorsa tarayıcın WARP kullanıyor. Kendi sunucunu kullanıyorsan `ip=` satırında sunucunun adresini görürsün.
@@ -140,7 +143,10 @@ flowchart LR
   Canlı IPv4 TCP internet bağlantılarının yolu hedefe göre tahmin edilir. Aynı adrese ve
   bağlantı noktasına bağlanan uygulamalar karışabilir. UDP listelenmez. Bağlantı ayarları,
   sorun giderme raporu, güncelleme ve çıkış **Gelişmiş seçenekler** menüsünde.
-- 0.3.2’den güncellediğinde **Ctrl+Alt+V** korunur. AltGr ile yazarken sorun yaşarsan başka bir kısayol seç.
+- Bazı dizüstü bilgisayarlarda **F10** için **Fn** tuşunu da basılı tutman gerekir. 0.3.2’den
+  güncellediğinde **Ctrl+Alt+V** korunur. Yazı yazarken veya başka bir uygulamada sorun yaşarsan kısayolu değiştir.
+- Windows bazı kısayolları doğrudan onları kullanan uygulamaya gönderir. **Tuşları seç**’e tıklayıp
+  tuşlara bastığında bir şey olmazsa başka bir tuş birleşimi dene.
 - Simge boştayken gri bir çizgi, uygulamalar VPN kullanırken mor bir ok, bağlantı sorununda turuncu bir ünlem gösterir.
 - Tepsi menüsünde bağlantı durumunu ve trafiği görebilirsin. **Gelişmiş seçenekler** altında WARP, panodaki
   kodla eşleştirme, sorun giderme raporu ve **Güncellemeleri denetle** var. İstersen GitHub’daki indirme

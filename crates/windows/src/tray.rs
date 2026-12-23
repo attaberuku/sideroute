@@ -445,7 +445,7 @@ pub(crate) fn show_menu(hwnd: HWND, anchor: Option<HWND>) {
             for (selected, rows) in [(true, &tunneled), (false, &running)] {
                 if rows.is_empty() || windows.len() >= 12 { continue; }
                 let heading = if selected { t("Using Sideroute", "Sideroute kullananlar") }
-                    else { t("Running apps", "Çalışan uygulamalar") };
+                    else { crate::window::running_title(!tunneled.is_empty()) };
                 AppendMenuW(menu, MF_GRAYED, 0, wide(heading).as_ptr());
                 for row in rows.iter().take(12 - windows.len()) {
                     let flags = if selected { MF_CHECKED } else { MF_STRING };

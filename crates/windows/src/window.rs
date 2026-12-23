@@ -19,7 +19,9 @@ use windows_sys::Win32::{
             CheckRadioButton, DRAWITEMSTRUCT, EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL,
             EM_SETSEL, ODS_FOCUS, ShowScrollBar,
         },
-        Input::KeyboardAndMouse::{GetCapture, GetFocus, GetKeyState, VK_CONTROL},
+        Input::KeyboardAndMouse::{
+            GetCapture, GetFocus, GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        },
         WindowsAndMessaging::*,
     },
 };
@@ -130,7 +132,7 @@ fn build(h: HWND) {
         )
     };
     let active = t("Using Sideroute", "Sideroute kullananlar");
-    let running = t("Other running apps", "Çalışan diğer uygulamalar");
+    let running = running_title(false);
     add(h, TITLE, "STATIC", active, 0, STRONG, None);
     list(SAVED, active);
     edit(h, SEARCH, t("Find an app…", "Uygulama ara…"), false);
@@ -158,7 +160,7 @@ fn build(h: HWND) {
         RECORD,
         "BUTTON",
         "",
-        WS_TABSTOP | WS_GROUP,
+        WS_TABSTOP | WS_GROUP | BS_NOTIFY as u32,
         STRONG,
         Some(Face::Secondary),
     );
@@ -237,6 +239,14 @@ impl Layout {
     }
 }
 
+pub fn running_title(has_saved: bool) -> &'static str {
+    if has_saved {
+        t("Other running apps", "Çalışan diğer uygulamalar")
+    } else {
+        t("Running apps", "Çalışan uygulamalar")
+    }
+}
+
 fn layout(h: HWND) {
     let ui = style();
     let l = Layout::new(&ui);
@@ -244,15 +254,9 @@ fn layout(h: HWND) {
     let apps = page == Page::Apps;
     let shortcut = page == Page::Shortcut;
     let saved = l.count != 0;
-    caption(
-        h,
-        OTHER,
-        if saved {
-            t("Other running apps", "Çalışan diğer uygulamalar")
-        } else {
-            t("Running apps", "Çalışan uygulamalar")
-        },
-    );
+    for id in [OTHER, RUNNING] {
+        caption(h, id, running_title(saved));
+    }
     let running = UI.with_borrow(|u| !u.lists[1].is_empty());
     let at = |id, y, height| ui.place(h, id, M, y, INNER, height);
     let top = if l.compact { 8 } else { 16 };
@@ -389,8 +393,8 @@ fn switch(h: HWND, page: Page) {
         INFO,
         if page == Page::Shortcut {
             t(
-                "Switch the active app in or out of the VPN.",
-                "Etkin uygulama için VPN’i aç veya kapat.",
+                "These keys turn the VPN on or off for the app you’re using.",
+                "Bu tuşlar o anda kullandığın uygulama için VPN’i açıp kapatır.",
             )
         } else if page == Page::Pair {
             t(
@@ -758,9 +762,9 @@ pub fn recording() -> bool {
 
 fn stop_recording(h: HWND) {
     if recording() {
-        shortcut::listen(None);
         UI.with_borrow_mut(|u| u.recording = false);
         record_label(h);
+        caption(h, MESSAGE, "");
     }
 }
 
@@ -770,7 +774,7 @@ fn record_label(h: HWND) {
         h,
         RECORD,
         &key.map_or_else(
-            || t("Record shortcut", "Kısayol kaydet").to_owned(),
+            || t("Choose keys", "Tuşları seç").to_owned(),
             |k| k.to_string(),
         ),
     );
@@ -812,14 +816,6 @@ fn edit_shortcut(h: HWND, initial: bool) {
     }
     record_label(h);
     switch(h, Page::Shortcut);
-    caption(
-        h,
-        INFO,
-        t(
-            "Which shortcut should toggle the VPN for the active app?",
-            "Etkin uygulamanın VPN kısayolu ne olsun?",
-        ),
-    );
 }
 
 pub fn shortcut_page(tray: HWND) {
@@ -834,25 +830,35 @@ fn record(h: HWND) {
     unsafe {
         CheckRadioButton(h, RECOMMEND as _, NONE as _, CUSTOM as _);
     }
-    if !shortcut::listen(Some(h)) {
-        caption(
-            h,
-            MESSAGE,
-            t("Could not start recording.", "Tuşlar okunamadı."),
-        );
-        return;
-    }
     UI.with_borrow_mut(|u| u.recording = true);
     caption(h, RECORD, t("Press keys…", "Tuşlara bas…"));
     caption(
         h,
         MESSAGE,
         t(
-            "Hold Ctrl or Alt and press a letter, digit or F1–F11.",
-            "Ctrl ya da Alt basılıyken bir harfe, rakama veya F1–F11 tuşuna bas.",
+            "Hold Ctrl or Alt and press a letter, digit or F1–F11. If nothing happens, the keys may already be in use.",
+            "Ctrl veya Alt ile bir harfe, rakama ya da F1–F11’e bas. Bir şey olmazsa bu tuşlar kullanımda olabilir.",
         ),
     );
     focus(h, RECORD);
+}
+
+fn record_key(h: HWND, vk: u16) {
+    if matches!(vk, VK_CONTROL | VK_SHIFT | VK_MENU | VK_LWIN | VK_RWIN) {
+        return;
+    }
+    let tray = UI.with_borrow(|u| u.tray);
+    match shortcut::capture(vk).and_then(|key| shortcut::check(tray, key).map(|_| key)) {
+        Ok(key) => {
+            UI.with_borrow_mut(|u| u.custom = Some(key));
+            stop_recording(h);
+            focus(h, SAVE);
+        }
+        Err(e) => {
+            UI.with_borrow_mut(|u| u.custom = None);
+            caption(h, MESSAGE, e);
+        }
+    }
 }
 
 fn command(h: HWND, id: usize) {
@@ -936,23 +942,6 @@ fn command(h: HWND, id: usize) {
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        shortcut::RECORDED if recording() => {
-            let result = shortcut::capture(wp, lp);
-            let tray = UI.with_borrow(|u| u.tray);
-            match result.and_then(|key| shortcut::check(tray, key).map(|_| key)) {
-                Ok(key) => {
-                    UI.with_borrow_mut(|u| u.custom = Some(key));
-                    stop_recording(h);
-                    caption(h, MESSAGE, "");
-                    focus(h, SAVE);
-                }
-                Err(e) => {
-                    UI.with_borrow_mut(|u| u.custom = None);
-                    caption(h, MESSAGE, e);
-                }
-            }
-            0
-        }
         WM_ACTIVATE if wp & 0xffff == 0 => {
             stop_recording(h);
             unsafe { DefWindowProcW(h, msg, wp, lp) }
@@ -985,6 +974,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                     }
                     refresh(h);
                 }
+                (RECORD, BN_KILLFOCUS) => stop_recording(h),
                 (_, 0) => command(h, id),
                 _ => {}
             }
@@ -1043,6 +1033,13 @@ pub fn dialog(msg: &MSG) -> bool {
         && matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
         && !matches!(msg.wParam, 9 | 13 | 32 | 37..=40)
     {
+        if recording()
+            && msg.hwnd == child(h, RECORD)
+            && msg.hwnd == unsafe { GetFocus() }
+            && msg.lParam & (1 << 30) == 0
+        {
+            record_key(h, msg.wParam as u16);
+        }
         return true;
     }
     if msg.message == WM_KEYDOWN
