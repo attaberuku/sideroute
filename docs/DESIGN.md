@@ -39,8 +39,9 @@ Details into the footer. Keep both lists independently scrollable.
   Advanced options. Explain what survives an update or removal. A failure
   keeps the choices and offers a next step.
 - Linux setup ends in the app. With no saved apps, show one sentence above
-  Running apps. Reveal Using Sideroute after the first choice. Keep a closed
-  app's rule visible across launches.
+  Running apps. After the first choice, show Using Sideroute above Other
+  running apps. Use the same headings in both trays and windows. Keep a
+  closed app's rule visible across launches.
 - Use the status for the connection and the switches for saved choices.
   Name the provider. Distinguish connecting, connected, missing setup and
   failure in words. Keep paths, sockets and reports behind explicit actions.
@@ -55,3 +56,42 @@ Details into the footer. Keep both lists independently scrollable.
 The artwork and icons are original. See the [asset notices](../windows/THIRD-PARTY-NOTICES.txt).
 Regenerate the Windows images and Linux tray copies with
 `python3 windows/assets/make-icons.py` using `rsvg-convert`.
+
+## Quick menu and VPN shortcut
+
+Both mouse buttons open the same menu. Show selected apps first, including
+saved rules for closed apps. A check means selected. The connection status
+and arch describe whether traffic can flow. Keep a short list, with search
+and the complete list one click away. The command must target the same app
+even if processes start or exit while the menu is open.
+
+Plasma needs the StatusNotifierItem flag `ItemIsMenu` to position both menus
+on Wayland. [Qt always leaves it false](https://github.com/qt/qtbase/blob/dev/src/gui/platform/unix/dbustray/qstatusnotifieritemadaptor.cpp).
+Use the distribution’s GIO bindings to export the Qt actions with that flag,
+and to talk to the [shortcut portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html).
+The chooser stays available when there is no panel.
+
+Ask once on a fresh install. Use the actual registration for labels. Keep the
+old one until a replacement works. A system can report global conflicts,
+but cannot predict every app’s local bindings.
+
+- **Windows** suggests Ctrl+Shift+F10 to leave typing and paste alone. It
+  takes a longer reach, often needs Fn on media keyboards and conflicts with
+  [JetBrains Run in context](https://www.jetbrains.com/help/idea/reference-keymap-win-default.html).
+  Ctrl+Shift+V is easier but pastes plain text or opens [VS Code preview](https://code.visualstudio.com/docs/languages/markdown).
+  Keep the familiar, one-handed Ctrl+Alt+V on upgrade. It takes over Paste Special
+  in [Excel](https://support.microsoft.com/en-us/excel/paste-options) and [PowerPoint](https://support.microsoft.com/en-us/accessibility/powerpoint/use-keyboard-shortcuts-to-create-powerpoint-presentations)
+  and Introduce Variable in JetBrains. Windows 11 maps AltGr+V to ¢ on Turkish F,
+  » on French Standard and @ on Polish 214. It produced no character on Turkish Q,
+  German, French Legacy, Polish Programmers or US-International.
+- Record only key presses delivered to the focused Windows button. Windows can
+  send a global shortcut straight to its owner. Explain this while recording
+  and check availability with [RegisterHotKey](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey) again on save.
+- **Linux** suggests Meta+Alt+V. It preserves the Plasma habit and leaves
+  Meta+V to the clipboard or GNOME notifications. The extra Meta key
+  distinguishes the chord from AltGr. Check availability on the actual desktop.
+- Record a single layout key (Win32 virtual key or Qt key), with modifiers.
+  X11 resolves the keysym to a server keycode when binding and checks the
+  focused window’s local XRes owner. Plasma uses KWin’s active window and
+  KGlobalAccel’s saved action. Other Wayland desktops need the version 2
+  portal and app registration. Only the chooser opens there.

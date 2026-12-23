@@ -18,4 +18,4 @@ registerUserActionsMenu(function (window) {
 registerShortcut("SiderouteToggle",
                  turkish ? "Sideroute: Etkin uygulama için aç/kapat" :
                  "Sideroute: toggle for the active app",
-                 "Meta+Alt+V", function () { toggle(workspace.activeWindow); });
+                 "", function () { toggle(workspace.activeWindow); });

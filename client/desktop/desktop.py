@@ -8,9 +8,9 @@ from collections import Counter
 from pathlib import Path
 
 from PyQt6.QtCore import QLocale, QPointF, QProcess, QRectF, QSettings, QSize, Qt, QTimer, pyqtSlot
-from PyQt6.QtDBus import QDBusConnection, QDBusMessage
+from PyQt6.QtDBus import QDBusConnection, QDBusMessage, QDBusServiceWatcher
 from PyQt6.QtGui import (
-    QColor, QFontDatabase, QIcon, QKeySequence, QPainter, QPainterPath, QPalette, QPen,
+    QColor, QCursor, QFontDatabase, QIcon, QKeySequence, QPainter, QPainterPath, QPalette, QPen,
     QPixmap, QShortcut, QSyntaxHighlighter, QTextCharFormat,
 )
 from PyQt6.QtSvg import QSvgRenderer
@@ -122,6 +122,10 @@ def catalog():
 
 ROLE = Qt.ItemDataRole
 ASSETS = Path(__file__).parent
+# The installed launcher uses python -I. Import only our adjacent, root-owned modules.
+sys.path.insert(0, str(ASSETS))
+from shortcuts import Shortcut, CONFIG
+
 KDE = "KDE" in os.getenv("XDG_CURRENT_DESKTOP", "").split(":")
 ROW = 52
 
@@ -370,6 +374,7 @@ class Desktop(QWidget):
         self.setWindowIcon(icon)
         self.tray = QSystemTrayIcon(icon, self)
         self.menu = QMenu(self)
+        self.indicator = None
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self.activate_tray)
         self.busy = False
@@ -441,16 +446,24 @@ class Desktop(QWidget):
         self.more.setMenu(self.options)
         footer.addWidget(self.more)
         footer.addStretch()
-        self.shortcut = QLabel("Meta + Alt + V")
+        self.shortcut = QLabel()
         self.shortcut.setObjectName("keys")
-        self.shortcut.setToolTip(t("Switch the active app", "Etkin uygulama için aç veya kapat"))
-        self.shortcut.setVisible(KDE)
+        self.shortcut.hide()
         footer.addWidget(self.shortcut)
         layout.addLayout(footer)
         for view in (self.available, self.active):
             view.itemClicked.connect(self.choose)
         self.actions = [(WARP, self.warp), (PAIR, self.pair), (REPORT, self.report),
                         (OFF, self.off), (QUIT, self.quit_direct)]
+        self.tray_options = QMenu(ADVANCED, self.menu)
+        for text, action in self.actions:
+            self.tray_options.addAction(text, action)
+        self.notice = QLabel()
+        self.notice.setWordWrap(True)
+        self.notice.setObjectName("welcome")
+        self.notice.setVisible(False)
+        layout.insertWidget(2, self.notice)
+        self.keys = Shortcut(self, t, KDE)
         for text, action in self.actions:
             if text == OFF:
                 self.options.addSeparator()
@@ -468,12 +481,69 @@ class Desktop(QWidget):
         self.task = QProcess(self)
         self.task.finished.connect(self.done)
         self.task.errorOccurred.connect(self.start_error)
-        if self.tray.isSystemTrayAvailable():
-            self.tray.show()
-        else:
-            QTimer.singleShot(10000, self.tray.show)
-        self.timer.start(5000)
+        self.host = None
+        self.menu.addAction(t("Open Sideroute", "Sideroute’u aç"), self.present)
+        self.panel_watcher = QDBusServiceWatcher("org.kde.StatusNotifierWatcher", QDBusConnection.sessionBus(),
+            QDBusServiceWatcher.WatchModeFlag.WatchForOwnerChange, self)
+        self.panel_watcher.serviceOwnerChanged.connect(self.panel_changed)
+        self.check_panel()
+        self.timer.timeout.connect(self.check_panel)
+        self.timer.timeout.connect(self.keys.sync)
+        self.timer.start(4000)
         self.run(["resume"])
+
+    def panel_changed(self, service, previous, owner):
+        self.host = None
+        QTimer.singleShot(250, self.check_panel)
+
+    def check_panel(self):
+        # A watcher may predate the actual panel and outlive it. Qt can keep
+        # the old menu registered when a different watcher takes its name.
+        bus = QDBusConnection.sessionBus()
+        service = "org.kde.StatusNotifierWatcher"
+        host = ""
+        if bus.isConnected() and bus.interface().isServiceRegistered(service).value():
+            msg = QDBusMessage.createMethodCall(service, "/StatusNotifierWatcher",
+                                                "org.freedesktop.DBus.Properties", "Get")
+            msg.setArguments([service, "IsStatusNotifierHostRegistered"])
+            result = bus.call(msg, timeout=600)
+            if result.arguments() and result.arguments()[0] is True:
+                host = bus.interface().serviceOwner(service).value()
+        elif QSystemTrayIcon.isSystemTrayAvailable():
+            host = "legacy"
+        if self.host != host:
+            self.tray.hide()
+            self.host = host
+            if host:
+                if host != "legacy" and not self.indicator:
+                    try:
+                        from indicator import Indicator
+                        self.indicator = Indicator(self.menu)
+                        self.indicator.update(self.tray.icon(), self.banner.title.text())
+                    except ImportError:
+                        pass
+                if self.indicator and host != "legacy":
+                    self.indicator.register()
+                else:
+                    self.tray.show()
+                self.notice.hide()
+                self.refresh()
+            else:
+                QTimer.singleShot(15000, self.tray_hint)
+
+    def tray_hint(self):
+        marker = CONFIG / "tray-notice"
+        if self.host or marker.exists() or self.notice.isVisible():
+            return
+        self.notice.setText(t("This desktop has no tray. Open Sideroute from Applications to choose apps.",
+                              "Bu masaüstünde sistem tepsisi yok. Uygulama seçmek için Sideroute’u Uygulamalar’dan aç."))
+        self.notice.show()
+        self.present()
+        try:
+            CONFIG.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        except OSError:
+            pass
 
     def restyle(self):
         c = theme()
@@ -488,6 +558,12 @@ class Desktop(QWidget):
             QWidget#desktop, QDialog {background: %(bg)s}
             QWidget {color: %(text)s; font-size: 14px}
             QLabel {background: transparent}
+            QRadioButton {spacing: 8px; padding: 4px 0}
+            QRadioButton::indicator {width: 14px; height: 14px; border: 2px solid %(track)s;
+                                      border-radius: 9px; background: %(panel)s}
+            QRadioButton::indicator:checked {width: 8px; height: 8px; border: 5px solid %(accent)s;
+                                             background: %(ink)s}
+            QRadioButton:focus {color: %(button)s; text-decoration: underline}
             QLabel#title {font-size: 21px; font-weight: 650}
             QLabel#connection {color: %(banner)s; font-size: 25px; font-weight: 650}
             QLabel#provider {color: %(banner)s; font-size: 14px; font-weight: 500}
@@ -546,12 +622,13 @@ class Desktop(QWidget):
         self.search.selectAll()
 
     def problem(self):
-        self.banner.message(t("Service unavailable", "Hizmet kullanılamıyor"),
-                            t("Run setup again.", "Kurulumu tekrarla."), "unknown")
+        self.render(dict(health="unknown", warp=False, active={}, available={}))
 
     def activate_tray(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            self.present()
+            # AppIndicator opens the exported D-Bus menu itself. Hosts that
+            # send Activate instead need us to show the same menu locally.
+            self.menu.popup(QCursor.pos())
 
     @pyqtSlot()
     def present(self):
@@ -559,18 +636,30 @@ class Desktop(QWidget):
         self.fit_screen()
         self.raise_()
         self.activateWindow()
+        self.keys.sync()
+        if self.keys.error:
+            self.notice.setText(self.keys.error)
+            self.notice.show()
+            self.keys.error = ""
         self.refresh()
 
     @pyqtSlot()
     def stop(self):
-        QApplication.quit()
+        # Uninstall can arrive while a menu is open. Let the compositor
+        # unmap the popup before its parent surface disappears. Mutter 46
+        # can crash in meta_wayland_xdg_popup_unmap on abrupt disconnect.
+        popup = QApplication.activePopupWidget()
+        if popup is not None:
+            popup.close()
+            QApplication.sync()
+        QApplication.exit(0)
 
     def closeEvent(self, event):
         self.hide()
         event.ignore()
 
     def refresh(self):
-        if not self.isVisible() and not self.tray.isSystemTrayAvailable():
+        if not self.isVisible() and not self.host:
             return
         if not self.busy and self.poll.state() == QProcess.ProcessState.NotRunning:
             self.poll.start(CLI, ["desktop-state"])
@@ -611,9 +700,12 @@ class Desktop(QWidget):
         self.tray.setIcon(QIcon(str(ASSETS / f"tray-{icon}.svg")))
         self.menu.clear()
         self.menu.addAction(t("Open Sideroute", "Sideroute’u aç"), self.present)
-        self.menu.addAction(status, self.present)
+        self.menu.addAction(status).setEnabled(False)
         self.menu.addSeparator()
         self.entries = catalog()
+        shown = 0
+        total = 0
+        limit = max(4, min(12, (self.screen().availableGeometry().height() - 260) // 36))
         for active, view in [(True, self.active), (False, self.available)]:
             apps = state["active" if active else "available"]
             if active:
@@ -625,19 +717,22 @@ class Desktop(QWidget):
                 heading = ROUTE if apps else t("Running apps", "Çalışan uygulamalar")
                 self.available_title.setText(heading)
                 self.available.setAccessibleName(heading)
-                if apps:
-                    self.menu.addAction(REMOVE).setEnabled(False)
-                menu = self.menu
-            else:
-                menu = self.menu.addMenu(ROUTE)
-                menu.addAction(self.search.placeholderText(), self.find_from_tray)
             rows = self.rows(apps, active)
-            for name, picture, app_id in rows:
-                args = ["forget" if active else "select", app_id]
-                action = menu.addAction(picture, name.replace("&", "&&"))
-                action.setCheckable(True)
-                action.setChecked(active)
-                action.triggered.connect(lambda checked=False, a=args: self.run(a))
+            total += len(rows)
+            if rows and shown < limit and health not in ("unknown", "unpaired"):
+                self.menu.addAction(REMOVE if active else self.available_title.text()).setEnabled(False)
+                for name, picture, app_id in rows[:limit - shown]:
+                    args = ["forget" if active else "select", app_id]
+                    short = self.fontMetrics().elidedText(" ".join(name.split()), Qt.TextElideMode.ElideMiddle, 300)
+                    if picture.isNull():
+                        picture = view.fallback
+                    action = self.menu.addAction(picture, short.replace("&", "&&"))
+                    action.setIconVisibleInMenu(True)
+                    action.setToolTip(name)
+                    action.setCheckable(True)
+                    action.setChecked(active)
+                    action.triggered.connect(lambda checked=False, a=args: self.tray_choose(a))
+                    shown += 1
             view.sync(rows, active)
         self.fit_active()
         self.filter()
@@ -654,9 +749,24 @@ class Desktop(QWidget):
                     view.scrollToItem(item)
                     view.setFocus()
                     break
+        if health == "unpaired":
+            self.menu.addAction(t("Open setup…", "Kurulumu aç…"), self.present)
+        elif health == "unknown":
+            self.menu.addAction(REPORT, self.report)
+        elif not total:
+            self.menu.addAction(t("Open an app to see it here.", "Açtığın uygulamalar burada görünür.")).setEnabled(False)
+        elif total > shown:
+            self.menu.addAction(t("All apps…", "Tüm uygulamalar…"), self.find_from_tray)
         self.menu.addSeparator()
-        for text, action in self.actions:
-            self.menu.addAction(text, action)
+        self.menu.addMenu(self.tray_options)
+        if self.indicator:
+            self.indicator.update(self.tray.icon(), status)
+
+    def tray_choose(self, args):
+        # An exported checkable action can optimistically flip even if the
+        # command fails. Rebuild from the daemon's answer in either case.
+        self.state = {}
+        self.run(args)
 
     def find_from_tray(self):
         self.present()
@@ -683,7 +793,7 @@ class Desktop(QWidget):
         tiny = available < 440
         if self.compact != tiny:
             self.compact = tiny
-            self.shortcut.setVisible(KDE and not tiny)
+            self.shortcut.setVisible(bool(self.shortcut.text()) and not tiny)
             (self.footer if tiny else self.heading).addWidget(self.details_button)
             self.header.setVisible(not tiny)
             self.details_button.show()

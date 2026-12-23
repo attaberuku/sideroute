@@ -35,7 +35,7 @@ Dilersen [kendi sunucunu kurabilirsin](#sunucun).
 WARP için **Kur**’a, ardından **Sideroute’u aç**’a tıkla.
 VPN kullanacak uygulamayı aç. Sideroute’ta **Çalışan uygulamalar** altında o uygulamanın anahtarını aç.
 Normal bağlantıya dönmek için **Sideroute kullananlar** altında anahtarı kapat.
-Uygulamadayken **Ctrl+Alt+V** tuşlarını da kullanabilirsin.
+İlk açılışta bir kısayol seçebilir veya bu adımı atlayabilirsin.
 
 <details>
 <summary>Windows kurulum ekranı</summary>
@@ -57,8 +57,16 @@ curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/inst
 
 Her iki sistemde de **Tab** ile listeye geçebilir, ok tuşlarıyla bir uygulama seçip **Boşluk** tuşuyla anahtarı açıp kapatabilirsin.
 
-KDE Plasma 6’da uygulamadayken **Meta+Alt+V** tuşlarına basabilir veya başlık çubuğuna sağ tıklayıp
-*Bu uygulama için Sideroute’u aç/kapat* seçeneğini kullanabilirsin.
+**Hızlı menü** — Tepsi simgesine sol veya sağ tıkla. VPN’i uygulamanın tamamı için açmak veya kapatmak
+üzere adına tıkla. İlk seçiminden sonra hem menüde hem pencerede **Çalışan uygulamalar** başlığı
+**Çalışan diğer uygulamalar** olur. İşaretli uygulamalar en üstte. Tüm liste için **Sideroute’u aç**’ı seç.
+
+**VPN kısayolu** — Bu tuşlar o anda kullandığın uygulama için VPN’i açıp kapatır. İlk açılışta öneriyi
+kabul etmek için **Devam et**’e, kendi kısayolunu belirlemek için **Tuşları seç**’e tıkla. İstersen
+**Kısayol kullanma**’yı işaretle. Seçimini **Gelişmiş seçenekler → VPN kısayolu** bölümünden
+değiştirebilirsin. Güncellemeler seçimini korur. Windows’ta **Ctrl+Shift+F10**, Plasma 6’da ve desteklenen
+X11 masaüstlerinde **Meta+Alt+V** önerilir. Kısayolu destekleyen diğer Wayland masaüstlerinde bu tuşlar
+uygulama listesini açar.
 
 WARP’ı denemek için seçtiğin tarayıcıda [bağlantı bilgilerini](https://www.cloudflare.com/cdn-cgi/trace) aç.
 `warp=on` yazıyorsa tarayıcın WARP kullanıyor. Kendi sunucunu kullanıyorsan `ip=` satırında sunucunun adresini görürsün.
@@ -129,22 +137,20 @@ flowchart LR
 
 ### Windows
 
-- Başlat’tan **Sideroute**’u aç veya bildirim alanındaki simgesine sol tıkla. Pencerede
+- Başlat’tan **Sideroute**’u aç veya tepsi menüsünden **Sideroute’u aç**’ı seç. Pencerede
   bağlantı durumu, kayıtlı uygulamalar ve açık uygulamalarda arama kutusu var. Pencereyi
   kapatsan da Sideroute çalışır. **Ayrıntılar**, kapsanan yolları ve işlemleri gösterir.
   Canlı IPv4 TCP internet bağlantılarının yolu hedefe göre tahmin edilir. Aynı adrese ve
   bağlantı noktasına bağlanan uygulamalar karışabilir. UDP listelenmez. Bağlantı ayarları,
   sorun giderme raporu, güncelleme ve çıkış **Gelişmiş seçenekler** menüsünde.
-- **Ctrl+Alt+V**, etkin penceredeki uygulamayı tünele alır ya da geri çıkarır.
-- **Simge:** boştayken gri çizgi, tünelde uygulama varken mor zemin üzerinde ok, bağlantı sorununda turuncu zemin üzerinde ünlem.
-- **Sağ tık menüsü:**
-  - durum satırı ve trafik;
-  - tüneldeki uygulamalar (çıkarmak için tıkla);
-  - *Çalışan diğer uygulamalar*;
-  - WARP veya eşleştirme (sunucunun kodunu kopyala, sonra *Sunucumla eşleştir (panodaki kodla)*);
-  - *Güncellemeleri denetle* seçildiğinde GitHub kontrol edilir ve yeni sürüm varsa indirme sayfasını açman önerilir. Otomatik kurulum yapılmaz.
-  - *Sorun giderme raporu*;
-  - *Çık*. Çıkınca tüm uygulamalar doğrudan bağlantıya döner.
+- Bazı dizüstü bilgisayarlarda **F10** için **Fn** tuşunu da basılı tutman gerekir. 0.3.2’den
+  güncellediğinde **Ctrl+Alt+V** korunur. Yazı yazarken veya başka bir uygulamada sorun yaşarsan kısayolu değiştir.
+- Windows bazı kısayolları doğrudan onları kullanan uygulamaya gönderir. **Tuşları seç**’e tıklayıp
+  tuşlara bastığında bir şey olmazsa başka bir tuş birleşimi dene.
+- Simge boştayken gri bir çizgi, uygulamalar VPN kullanırken mor bir ok, bağlantı sorununda turuncu bir ünlem gösterir.
+- Tepsi menüsünde bağlantı durumunu ve trafiği görebilirsin. **Gelişmiş seçenekler** altında WARP, panodaki
+  kodla eşleştirme, sorun giderme raporu ve **Güncellemeleri denetle** var. İstersen GitHub’daki indirme
+  sayfasını açabilirsin. **Çık** tüm uygulamaları doğrudan bağlantıya döndürür.
 - Bilinen bir kurulum klasöründen uygulama seçtiğinde **klasördeki ve alt klasörlerindeki
   tüm çalıştırılabilir dosyalar** tünele girer. Filtre etkinken güncelleyiciler ve adı değişen yardımcılar
   ilk istekten itibaren kapsanır. Discord’un sürüm klasörleri tek kuralı paylaşır. Mağaza
@@ -166,14 +172,22 @@ flowchart LR
   ProxiFyre ve Windows Packet Filter
   paylaşılan bileşenlerdir. Başka yazılım kullanmıyorsa bunları ayrıca kaldırabilirsin.
 
-Yönetici terminalinde `SiderouteSetup.exe setup --quiet [--warp | --code KOD] [--no-autostart]` çalıştır.
+Yönetici terminalinde `SiderouteSetup.exe setup --quiet [--warp | --code KOD] [--no-autostart] [--no-shortcut]` çalıştır.
+Sessiz kurulum sormadan önerilen kısayolu kullanır. Kısayolu kapatmak için `--no-shortcut` ekle.
 Anahtarları ve ayarları da silmek için `SiderouteSetup.exe uninstall --quiet --purge` kullan.
 
 ### Linux
 
 **Sideroute**’u aç ve istediğin uygulamanın anahtarını aç. Pencereyi kapatsan da seçimin geçerli kalır.
-Uygulamayı göremiyorsan önce masaüstü menüsünden aç. Plasma 6’da uygulama içindeyken
-**Meta+Alt+V** tuşlarını da kullanabilirsin.
+Uygulamayı göremiyorsan önce masaüstü menüsünden aç. Plasma 6’da başlık çubuğuna sağ tıklayıp
+*Bu uygulama için Sideroute’u aç/kapat* seçeneğini de kullanabilirsin. Sistem Ayarları’nda yaptığın
+kısayol değişikliklerini Sideroute’ta da görürsün.
+
+X11’de kısayol için XCB tuş simgeleri ve XRes gerekir. Etkin pencerenin yerel bir uygulamaya ait olduğu
+doğrulanamazsa uygulama listesi açılır. Diğer Wayland masaüstlerinde GlobalShortcuts v2 ve uygulama
+kaydı destekleniyorsa kısayol uygulama listesini açar. Tuşları masaüstünün açtığı pencerede onayla.
+Masaüstün verdiğin izni kaldırma sonrasında da hatırlayabilir. Kısayol desteği yoksa Sideroute penceresini
+kullan. Plasma dışında 0.3.2’den güncellediğinde sen seçene kadar kısayol kapalı kalır.
 
 #### Gelişmiş seçenekler
 
@@ -198,14 +212,15 @@ sürüm gerekir. 0.1.0 sürümünde bu dosyalar yoktur. Kurulum sırasında yeni
 bile kurucu, kendi sürüm etiketine ait paketi ve sağlama toplamlarını indirir.
 
 Kurucu, systemd, cgroup v2, sudo ve grafik polkit aracısı bulunan, yazılabilir Debian 12+, Ubuntu 24.04+,
-güncel Fedora, Arch ve openSUSE Tumbleweed sistemlerini hedefler (x86_64 veya aarch64). PyQt6 dahil gerekli
+güncel Fedora, Arch ve openSUSE Tumbleweed sistemlerini hedefler (x86_64 veya aarch64). PyQt6 ve Python GIO desteği dahil gerekli
 dağıtım paketlerini kurar. Anahtar, ağ arayüzü ve güvenlik duvarı kuralları bilgisayarda ortak
 olduğu için yalnızca bir masaüstü hesabı kurulum yapabilir. Sunucu için ayrı bir makine kullan. Eşleştirmeyi koruyarak güncellemek için aynı komutu tekrar çalıştır. WARP kaydını
 atlamak için sondaki `bash` yerine `bash -s -- --no-pair` yaz. Kaldırma işlemi dağıtım paketlerini
 silmez. Kendi sunucunu kullanıyorsan cihazın yetkisini sunucudan da kaldır.
 
-Desteklenen masaüstlerinde oturum açınca tepsi simgesi görünür. Standart GNOME’da uygulama
-penceresini kullan. Plasma 6’da **Meta+Alt+V** ve başlık çubuğu menüsü de var. Pencereyi
+Plasma’da ve AppIndicator etkin olan Ubuntu’da oturum açınca tepsi simgesi görünür.
+Standart GNOME gibi tepsisi olmayan bir masaüstünde Sideroute, Uygulamalar menüsünden
+nasıl açacağını bir kez gösterir. Pencereyi
 kapatınca yönlendirme sürer. *Gelişmiş seçenekler → Çık* seçeneği, Sideroute’u veya oturumunu yeniden
 açana kadar doğrudan bağlantıya döner. *Seçimleri temizle ve tüm uygulamaları doğrudan bağla* (`sideroute off`) listeyi
 temizler. Kaldırma işlemi seçimleri, otomatik başlatmayı ve yerel eşleştirmeyi de siler.
@@ -286,7 +301,7 @@ Aynı bilgisayarda tüm trafiği yakalayan bir VPN ile birlikte kullanım test e
 
 ## Sorun giderme
 
-- **Windows:** simge → *Sorun giderme raporu*. Bir metin raporu açılır. İçinde üç test isteği
+- **Windows:** simge → *Gelişmiş seçenekler → Sorun giderme raporu*. Bir metin raporu açılır. İçinde üç test isteği
   (doğrudan tünelden, Sideroute'un proxy'sinden ve tünelsiz) ve tüneldeki uygulamaların bağlantılarından
   tüneli atlayan olup olmadığının kontrolü var; kayıtlar da ekli. Bir sorun bildirirken ekle; kendi
   IP adresin raporda gizlenir.

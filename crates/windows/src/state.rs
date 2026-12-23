@@ -18,7 +18,7 @@ fn path(name: &str) -> PathBuf {
     dir().join(name)
 }
 
-fn write(name: &str, data: &[u8]) -> Result<(), String> {
+pub(crate) fn write(name: &str, data: &[u8]) -> Result<(), String> {
     fs::create_dir_all(dir()).map_err(|e| format!("{}: {e}", dir().display()))?;
     let tmp = path(&format!("{name}.tmp"));
     use std::io::Write;

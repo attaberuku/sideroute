@@ -84,6 +84,7 @@ AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 LAUNCHER="$DATA_HOME/applications/sideroute.desktop"
 ICON="$DATA_HOME/icons/hicolor/scalable/apps/sideroute.svg"
 SHARE=/usr/local/share/sideroute
+PREFS="${XDG_CONFIG_HOME:-$HOME/.config}/sideroute"
 H="$PREFIX/sideroute-helper"
 export PATH="$PATH:/usr/sbin:/sbin"
 # Verify the complete release before changing the machine or prompting for privileges.
@@ -130,7 +131,7 @@ if [ "$UNINSTALL" = 0 ]; then
     for f in "$BIN_DIR/sideroute" "$BIN_DIR/sideroute-helper" "$DATA/systemd/sideroute.service" \
         "$DATA/systemd/sideroute-holder.service" "$DATA/systemd/app-sideroute.slice" "$DATA/dbus/$DBUS_NAME.service" \
         "$DATA/kwin/metadata.json" "$DATA/kwin/contents/code/main.js" \
-        "$DATA/desktop/desktop.py" "$DATA/desktop/"{sideroute,tunnel,tray-on,tray-off,tray-warn}.svg "$DATA/desktop/sideroute.desktop" "$DATA/install.sh"; do
+        "$DATA/desktop/"{desktop,shortcuts,x11,indicator,portal}.py "$DATA/desktop/"{sideroute,tunnel,tray-on,tray-off,tray-warn}.svg "$DATA/desktop/sideroute.desktop" "$DATA/install.sh"; do
         [ -f "$f" ] || die "missing $f" "Eksik dosya: $f"
     done
 
@@ -200,7 +201,7 @@ if [ "$UNINSTALL" = 1 ]; then
     fi
     rm -f "$LAUNCHER" "$ICON" "$AUTOSTART/sideroute.desktop"
     systemctl --user disable sideroute.service 2>/dev/null || true
-    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/sideroute"/apps.{json,tmp}
+    rm -f "$PREFS"/{apps.json,apps.tmp,shortcut,shortcut.tmp,tray-notice,portal}
     rmdir "${XDG_CONFIG_HOME:-$HOME/.config}/sideroute" 2>/dev/null || true
     systemctl --user stop sideroute.service sideroute-holder.service 2>/dev/null || true
     rm -f "$UNIT_DIR/sideroute.service" "$UNIT_DIR/sideroute-holder.service" "$UNIT_DIR/app-sideroute.slice" \
@@ -212,11 +213,15 @@ if [ "$UNINSTALL" = 1 ]; then
         command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kwinrc --group Script-sideroute --key Language --delete
         kwin_reload
         kwin_script unloadScript s sideroute >/dev/null || true
+    fi
+    if command -v kwriteconfig6 >/dev/null; then
         # Removing a package does not release its persistent global shortcut.
         busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss kwin SiderouteToggle >/dev/null 2>&1 || true
-        command -v kwriteconfig6 >/dev/null && kwriteconfig6 --file kglobalshortcutsrc --group kwin --key SiderouteToggle --delete
+        kwriteconfig6 --file kglobalshortcutsrc --group kwin --key SiderouteToggle --delete
+        busctl --user call org.kde.kglobalaccel /kglobalaccel org.kde.KGlobalAccel unregister ss sideroute sideroute-choose >/dev/null 2>&1 || true
+        kwriteconfig6 --file kglobalshortcutsrc --group sideroute --key sideroute-choose --delete
     fi
-    sudo rm -f "$SHARE"/{desktop.py,sideroute.svg,tunnel.svg,tray-on.svg,tray-off.svg,tray-warn.svg,install.sh}
+    sudo rm -f "$SHARE"/{desktop.py,shortcuts.py,x11.py,indicator.py,portal.py,sideroute.svg,tunnel.svg,tray-on.svg,tray-off.svg,tray-warn.svg,install.sh}
     sudo rmdir "$SHARE" 2>/dev/null || true
     sudo rm -f "$PREFIX/sideroute" "$PREFIX/sideroute-helper" "$SUDOERS" "$LEGACY"
     say "$(label 'Sideroute removed.' 'Sideroute kaldırıldı.')"
@@ -227,33 +232,39 @@ fi
 # ---- packages ------------------------------------------------------------------------------------
 missing=()
 for t in wg nft ip ss notify-send pkexec curl tar; do command -v "$t" >/dev/null || missing+=("$t"); done
-qt_ready() { /usr/bin/python3 -I -c 'from PyQt6 import QtWidgets, QtDBus, QtSvg' 2>/dev/null; }
-qt_ready || missing+=(PyQt6)
+qt_ready() {
+    /usr/bin/python3 -I -c 'from PyQt6 import QtWidgets, QtDBus, QtSvg' 2>/dev/null || return 1
+    /usr/bin/python3 -I -c 'from gi.repository import Gio' 2>/dev/null
+}
+qt_ready || missing+=(PyQt6/GIO)
 if [ ${#missing[@]} -gt 0 ]; then
     say "$(label 'Installing required packages' 'Gerekli paketler kuruluyor') · ${missing[*]}"
     . /etc/os-release
     case " ${ID:-} ${ID_LIKE:-} " in
-        *" arch "*) sudo pacman -S --needed --noconfirm wireguard-tools nftables iproute2 libnotify polkit python-pyqt6 qt6-svg qt6-wayland curl tar ;;
+        *" arch "*) sudo pacman -S --needed --noconfirm wireguard-tools nftables iproute2 libnotify polkit python-pyqt6 python-gobject qt6-svg qt6-wayland curl tar ;;
         *" debian "*|*" ubuntu "*)
             sudo apt-get update -qq
-            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wireguard-tools nftables iproute2 libnotify-bin pkexec python3-pyqt6 python3-pyqt6.qtsvg qt6-wayland curl ca-certificates tar ;;
-        *" fedora "*) sudo dnf install -y wireguard-tools nftables iproute libnotify polkit python3-pyqt6 qt6-qtsvg qt6-qtwayland tar ;;
-        *" opensuse"*|*" suse "*) sudo zypper --non-interactive install wireguard-tools nftables iproute2 libnotify-tools polkit pkexec python3-PyQt6 qt6-wayland curl tar ;;
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends wireguard-tools nftables iproute2 libnotify-bin pkexec python3-pyqt6 python3-gi python3-pyqt6.qtsvg qt6-wayland curl ca-certificates tar ;;
+        *" fedora "*) sudo dnf install -y wireguard-tools nftables iproute libnotify polkit python3-pyqt6 python3-gobject qt6-qtsvg qt6-qtwayland tar ;;
+        *" opensuse"*|*" suse "*) sudo zypper --non-interactive install wireguard-tools nftables iproute2 libnotify-tools polkit pkexec python3-PyQt6 python3-gobject qt6-wayland curl tar ;;
         *) die "unsupported package manager. Install ${missing[*]} and run this command again." \
             "Paket yöneticisi desteklenmiyor. ${missing[*]} paketlerini kurup bu komutu tekrar çalıştır." ;;
     esac
 fi
 for t in wg nft ip ss pkexec curl tar; do command -v "$t" >/dev/null || die "$t is still missing" "$t hâlâ eksik."; done
-qt_ready || die "Python 3 needs PyQt6 with DBus and SVG support" "Python 3 için DBus ve SVG destekli PyQt6 gerekir."
+qt_ready || die "Python 3 needs GIO and PyQt6 with DBus and SVG support" "Python 3 için GIO ve DBus ile SVG destekli PyQt6 gerekir."
 
 stop_desktop
 if [ -x "$PREFIX/sideroute" ]; then
+    # Older installs already have a Plasma choice, or no binding on X11.
+    mkdir -p "$PREFS"
+    if [ ! -e "$PREFS/shortcut" ]; then printf none >"$PREFS/shortcut"; fi
     say "$(label 'Updating Sideroute. Your choices will be kept.' 'Sideroute güncelleniyor. Seçimlerin korunacak.')"
 else
     say "$(label 'Installing Sideroute…' 'Sideroute kuruluyor…')"
 fi
 sudo mkdir -p "$PREFIX" "$SHARE" /etc/sudoers.d
-sudo install -o root -g root -m 644 "$DATA/desktop/desktop.py" "$DATA/desktop/"{sideroute,tunnel,tray-on,tray-off,tray-warn}.svg "$DATA/install.sh" "$SHARE/"
+sudo install -o root -g root -m 644 "$DATA/desktop/"{desktop,shortcuts,x11,indicator,portal}.py "$DATA/desktop/"{sideroute,tunnel,tray-on,tray-off,tray-warn}.svg "$DATA/install.sh" "$SHARE/"
 install -Dm644 "$DATA/desktop/sideroute.desktop" "$LAUNCHER"
 install -Dm644 "$DATA/desktop/sideroute.svg" "$ICON"
 mkdir -p "$AUTOSTART"
@@ -291,9 +302,6 @@ if command -v kpackagetool6 >/dev/null && command -v kwriteconfig6 >/dev/null; t
     kwriteconfig6 --file kwinrc --group Plugins --key siderouteEnabled true
     kwin_script unloadScript s sideroute >/dev/null || true
     kwin_reload
-    KDE=1
-else
-    KDE=0
 fi
 
 # ---- pairing -------------------------------------------------------------------------------------
@@ -316,9 +324,6 @@ if [ "$PAIR" = 1 ]; then
     say "$(label 'Open an app, then turn on its switch in Sideroute. Your choice is saved.' 'Bir uygulama aç, ardından Sideroute’ta o uygulamanın anahtarını aç. Seçimin kaydedilir.')"
 else
     say "$(label 'Open Sideroute to choose a connection.' 'Bağlantı seçmek için Sideroute’u aç.')"
-fi
-if [ "$KDE" = 1 ]; then
-    say "$(label 'Press Meta+Alt+V to switch the active app.' 'Etkin uygulamada VPN’i açıp kapatmak için Meta+Alt+V tuşlarına bas.')"
 fi
 say "$(label 'Run setup again to update. To remove Sideroute and its pairing, run sideroute uninstall.' 'Güncellemek için kurulumu tekrarla. Sideroute’u ve eşleştirmeyi kaldırmak için sideroute uninstall komutunu çalıştır.')"
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then

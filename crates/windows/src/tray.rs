@@ -1,5 +1,5 @@
 //! Notification-area app: keeps the tunnel and the SOCKS5 server running, shows the state in the
-//! icon and its tooltip, offers a menu and the Ctrl+Alt+V hotkey (routes the program of the
+//! icon and its tooltip, offers a menu and the chosen hotkey (routes the program of the
 //! active window through the tunnel, or back).
 
 use std::ffi::OsStr;
@@ -14,7 +14,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Controls::{LIM_SMALL, LoadIconMetric};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey};
+use crate::shortcut;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     ShellExecuteW, Shell_NotifyIconW,
@@ -48,8 +48,8 @@ const ID_OFF: usize = 12;
 const ID_QUIT: usize = 13;
 const ID_REPORT: usize = 14;
 const ID_UPDATE: usize = 15;
-const ID_REMOVE: usize = 100; // + index into the tunneled list
-const ID_ADD: usize = 500; // + index into the window list
+const ID_SHORTCUT: usize = 16;
+const ID_APP: usize = 100; // index in the exact menu snapshot
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Health {
@@ -425,7 +425,7 @@ fn open_report() {
 pub(crate) fn show_menu(hwnd: HWND, anchor: Option<HWND>) {
     let s = shared();
     let [tunneled, running] = crate::programs::lists();
-    let windows = running.iter().map(|r| r.exe.clone()).collect();
+    let mut windows = Vec::new();
     let (_, tip) = look();
     let mut status = tip.lines().next().unwrap_or("").to_string();
     if let Some(tn) = s.tunnel.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
@@ -439,22 +439,38 @@ pub(crate) fn show_menu(hwnd: HWND, anchor: Option<HWND>) {
         if anchor.is_none() {
             AppendMenuW(menu, MF_STRING, ID_OPEN, wide(t("Open Sideroute", "Sideroute’u aç")).as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            if tunneled.is_empty() {
-                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("No apps in the tunnel", "Tünelde uygulama yok")).as_ptr());
-            } else {
-                AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("Using Sideroute", "Sideroute kullananlar")).as_ptr());
+            let total = tunneled.len() + running.len();
+            let mut running = running;
+            running.sort_by_cached_key(|a| a.label.to_lowercase());
+            for (selected, rows) in [(true, &tunneled), (false, &running)] {
+                if rows.is_empty() || windows.len() >= 12 { continue; }
+                let heading = if selected { t("Using Sideroute", "Sideroute kullananlar") }
+                    else { crate::window::running_title(!tunneled.is_empty()) };
+                AppendMenuW(menu, MF_GRAYED, 0, wide(heading).as_ptr());
+                for row in rows.iter().take(12 - windows.len()) {
+                    let flags = if selected { MF_CHECKED } else { MF_STRING };
+                    let mut name: String = row.label.chars().take(48).collect();
+                    if name.len() < row.label.len() { name.push('…'); }
+                    AppendMenuW(menu, flags, ID_APP + windows.len(), wide(&name.replace('&', "&&")).as_ptr());
+                    windows.push(row.exe.clone());
+                }
             }
-            for (i, a) in tunneled.iter().enumerate() {
-                AppendMenuW(menu, MF_STRING | MF_CHECKED, ID_REMOVE + i, wide(&a.label.replace('&', "&&")).as_ptr());
+            if total == 0 {
+                AppendMenuW(menu, MF_GRAYED, 0, wide(t("Open an app to see it here.", "Açtığın uygulamalar burada görünür.")).as_ptr());
+            } else if total > windows.len() {
+                AppendMenuW(menu, MF_STRING, ID_OPEN, wide(t("All apps…", "Tüm uygulamalar…")).as_ptr());
             }
-            let add = CreatePopupMenu();
-            for (i, a) in running.iter().enumerate().take(300) {
-                AppendMenuW(add, MF_STRING, ID_ADD + i, wide(&a.label.replace('&', "&&")).as_ptr());
-            }
-            AppendMenuW(menu, MF_POPUP, add as usize, wide(t("Other running apps", "Çalışan diğer uygulamalar")).as_ptr());
-            AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(t("Active window: Ctrl+Alt+V", "Etkin pencere: Ctrl+Alt+V")).as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         }
+        let root = menu;
+        let menu = if anchor.is_none() {
+            let sub = CreatePopupMenu();
+            AppendMenuW(root, MF_POPUP, sub as usize, wide(t("Advanced options", "Gelişmiş seçenekler")).as_ptr());
+            sub
+        } else { root };
+        let binding = shortcut::active().map(|k| format!("{}   {k}", shortcut::title()))
+            .unwrap_or_else(|| format!("{}…", shortcut::title()));
+        AppendMenuW(menu, MF_STRING, ID_SHORTCUT, wide(&binding).as_ptr());
         if anchor.is_some() {
             AppendMenuW(menu, MF_STRING, ID_PAIR, wide(t("Pair with my server…", "Sunucumla eşleştir…")).as_ptr());
         } else {
@@ -478,15 +494,16 @@ pub(crate) fn show_menu(hwnd: HWND, anchor: Option<HWND>) {
             GetCursorPos(&mut pt);
             SetForegroundWindow(hwnd);
         } // otherwise the menu does not close when clicking elsewhere
-        TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, std::ptr::null());
+        TrackPopupMenu(root, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, std::ptr::null());
         PostMessageW(hwnd, WM_NULL, 0, 0);
-        DestroyMenu(menu);
+        DestroyMenu(root);
     }
 }
 
 fn command(hwnd: HWND, id: usize) {
     match id {
         ID_OPEN => crate::window::show(hwnd),
+        ID_SHORTCUT => crate::window::shortcut_page(hwnd),
         ID_PAIR => crate::window::pair(hwnd),
         ID_PAIR_CLIPBOARD => match clipboard_text(hwnd).filter(|c| c.trim().to_lowercase().starts_with("sr1:")) {
             Some(code) => spawn(move || pair(code)),
@@ -514,14 +531,9 @@ fn command(hwnd: HWND, id: usize) {
             }
             unsafe { DestroyWindow(hwnd) };
         }
-        i if (ID_REMOVE..ID_ADD).contains(&i) => {
-            if let Some(a) = state::apps().get(i - ID_REMOVE).cloned() {
-                spawn(move || toggle(a));
-            }
-        }
-        i if i >= ID_ADD => {
+        i if i >= ID_APP => {
             let list = shared().menu_windows.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            if let Some(a) = list.get(i - ID_ADD).cloned() {
+            if let Some(a) = list.get(i - ID_APP).cloned() {
                 spawn(move || toggle(a));
             }
         }
@@ -533,14 +545,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_TRAY => {
             let ev = (lp & 0xffff) as u32;
-            if ev == WM_LBUTTONUP {
-                crate::window::show(hwnd);
-            } else if ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU {
+            if matches!(ev, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) {
                 show_menu(hwnd, None);
             }
             0
         }
-        WM_HOTKEY => {
+        WM_HOTKEY if shortcut::matches(wp) && !crate::window::recording() => {
             match procs::foreground_app() {
                 Some(exe) => spawn(move || toggle(exe)),
                 None => notify("Sideroute", t("No app window is active.", "Etkin bir uygulama penceresi yok."), true),
@@ -652,12 +662,12 @@ pub fn run(open: bool) -> Result<(), String> {
         ChangeWindowMessageFilterEx(hwnd, WM_PRESENT, MSGFLT_ALLOW, std::ptr::null_mut());
     }
     update_icon(hwnd, true);
-    if open { crate::window::show(hwnd); }
-    if unsafe { RegisterHotKey(hwnd, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'V' as u32) } == 0 {
-        log::log("hotkey Ctrl+Alt+V is taken");
-        notify("Sideroute", t("Ctrl+Alt+V is taken by another app; use the tray menu instead.",
-                               "Ctrl+Alt+V başka bir uygulama tarafından kullanılıyor; simgenin menüsünü kullan."), false);
+    match shortcut::start(hwnd) {
+        Ok(true) => crate::window::ask_on_open(),
+        Ok(false) => {}
+        Err(message) => notify(shortcut::title(), message, true),
     }
+    if open { crate::window::show(hwnd); }
     spawn(monitor);
     spawn(|| {
         let dpi = procs::dpi_tools();

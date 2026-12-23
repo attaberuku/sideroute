@@ -33,7 +33,12 @@ rm /tmp/fixture/sudo
 test ! -e /usr/local/bin/sideroute-helper
 mv /tmp/checksums dist/SHA256SUMS
 install_client
+test ! -f "$HOME/.config/sideroute/shortcut"
 install_client
+test "$(cat "$HOME/.config/sideroute/shortcut")" = none
+echo -n 'Ctrl+Shift+K' >"$HOME/.config/sideroute/shortcut"
+install_client
+test "$(cat "$HOME/.config/sideroute/shortcut")" = 'Ctrl+Shift+K'
 if [[ -n ${RELEASE_TAG:-} ]]; then [[ $(sideroute version) == "sideroute ${RELEASE_TAG#v}" ]]; fi
 test -f "$HOME/.config/autostart/sideroute.desktop"
 test -f "$HOME/.local/share/applications/sideroute.desktop"
@@ -48,75 +53,7 @@ QT_QPA_PLATFORM=offscreen /usr/bin/python3 -I /usr/local/share/sideroute/desktop
 wait "$gui"
 # Render and exercise both menus without changing real routing or invoking polkit.
 for locale in en_US.UTF-8 tr_TR.UTF-8; do
-    LC_ALL="$locale" QT_QPA_PLATFORM=offscreen /usr/bin/python3 -I - <<'PYTHON'
-import sys
-sys.path.insert(0, "/usr/local/share/sideroute")
-import desktop as ui
-app = ui.QApplication([])
-ui.Desktop.refresh = lambda self: None
-ui.Desktop.run = lambda *args: None
-ui.catalog = lambda: {name.lower(): (name, "") for name in ("Firefox", "Brave", "Spotify")}
-window = ui.Desktop()
-calls = []
-window.run = lambda args, *a, **kw: calls.append(args)
-window.render(dict(health="connected", warp=True, active={"/firefox": ["Firefox", 0]},
-                   available={"/brave": ["Brave", 4120], "/spotify": ["Spotify", 6452],
-                              "/agent": ["Background", 3120]}))
-window.show()
-app.processEvents()
-assert not window.grab().isNull()
-labels = (window.active_title.text(), window.available.accessibleName(), window.search.placeholderText())
-assert labels == ui.t(("Using Sideroute", "Other running apps", "Find an app…"),
-                      ("Sideroute kullananlar", "Çalışan diğer uygulamalar", "Uygulama ara…"))
-assert not window.findChildren(ui.QPlainTextEdit)
-assert {ui.DETAILS, ui.ADVANCED} <= {b.text() for b in window.findChildren(ui.QPushButton)}
-assert window.available.count() == 2
-assert "6452" not in window.available.item(1).text()
-assert window.active.item(0).checkState() == ui.Qt.CheckState.Checked
-window.search.setText("spot")
-assert window.available.item(0).isHidden() and not window.available.item(1).isHidden()
-window.available.itemClicked.emit(window.available.item(1))
-window.active.itemClicked.emit(window.active.item(0))
-menu = next(a.menu() for a in window.menu.actions() if a.text() == ui.ROUTE)
-assert menu.actions()[0].text() == window.search.placeholderText()
-menu.actions()[1].trigger()
-for text in (ui.WARP, ui.REPORT, ui.OFF, ui.QUIT):
-    next(a for a in window.menu.actions() if a.text() == text).trigger()
-assert calls == [["select", "/spotify"], ["forget", "/firefox"], ["select", "/brave"],
-                 ["/usr/local/bin/sideroute-helper", "pair"], ["report"], ["off"], ["pause"]]
-# Extended UI checks. Never start the helper, ask for authorization or change a route.
-ui.CLI = "/bin/true"
-assert window.search.accessibleName() == window.search.placeholderText()
-window.search.clear()
-for health in ("unknown", "unpaired", "broken", "down", "waiting", "stale", "connected"):
-    window.render(dict(health=health, warp=False, active={}, available={}))
-    app.processEvents()
-    assert window.setup.isVisible() == (health == "unpaired")
-    assert window.hint.isVisible()
-    assert window.banner.title.text()
-# Preserve the focused app and the partly scrolled top row when an app closes.
-rows = {f"image:{i}": [f"App {i:03} " + "Ğ" * 80, i] for i in range(100)}
-def render_apps():
-    window.render(dict(health="connected", warp=True, active={}, available=rows.copy()))
-    app.processEvents()
-render_apps()
-view = window.available
-view.setCurrentRow(35)
-view.verticalScrollBar().setValue(32 * ui.ROW + 3)
-before = view.itemAt(2, 0).text()
-selected = view.currentItem().text()
-del rows["image:10"]
-render_apps()
-assert view.itemAt(2, 0).text() == before
-assert view.currentItem().text() == selected
-assert view.currentItem().data(ui.ROLE.AccessibleTextRole).endswith(ui.t("Off", "Kapalı"))
-# Closing while the refresh process is still starting must leave the chooser alive.
-window.details()
-dialog = window.findChild(ui.QDialog)
-dialog.reject()
-app.processEvents()
-assert window.isVisible()
-PYTHON
+    LC_ALL="$locale" QT_QPA_PLATFORM=offscreen /usr/bin/python3 -I tests/linux-desktop.py
 done
 # A local test peer lets the real daemon move a scope without Internet access.
 sudo install -d -m 700 /etc/sideroute
@@ -166,6 +103,8 @@ wait "$scope" || true
 bash tests/linux-app.sh
 sideroute uninstall
 test ! -e "$HOME/.config/sideroute/apps.json"
+test ! -e "$HOME/.config/sideroute/shortcut"
+test ! -e "$HOME/.config/sideroute/tray-notice"
 sudo test ! -e /etc/sideroute/private.key
 test ! -e /usr/local/share/sideroute
 test ! -e /usr/local/bin/sideroute-helper

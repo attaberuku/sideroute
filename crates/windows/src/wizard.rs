@@ -412,6 +412,8 @@ fn start(h: HWND) {
     let opts = Options {
         pairing,
         autostart: checked(child(h, AUTO)),
+        quiet: false,
+        no_shortcut: false,
     };
     let purge = checked(child(h, PURGE));
     page(h, Page::Progress, "");

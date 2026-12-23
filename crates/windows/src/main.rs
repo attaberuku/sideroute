@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! Sideroute.exe                    setup wizard (downloaded copy) / notification-area app (installed copy)
-//! Sideroute.exe setup [--quiet [--warp | --code CODE] [--no-autostart]]
+//! Sideroute.exe setup [--quiet [--warp | --code CODE] [--no-autostart] [--no-shortcut]]
 //! Sideroute.exe uninstall [--quiet]
 //! Sideroute.exe pair <CODE|warp>   pair with a server, or use Cloudflare WARP
 //! Sideroute.exe toggle <program>   e.g. firefox.exe: into the tunnel, or back out
@@ -26,6 +26,8 @@ mod app;
 mod scope;
 #[cfg(any(windows, test))]
 mod network;
+#[cfg(any(windows, test))]
+mod shortcut;
 #[cfg(windows)]
 mod diag;
 #[cfg(windows)]
@@ -181,7 +183,7 @@ fn finish(res: Result<(), String>, gui: bool) -> std::process::ExitCode {
     }
 }
 
-/// `setup --quiet [--warp | --code CODE] [--no-autostart]`: unattended install.
+/// `setup --quiet [--warp | --code CODE] [--no-autostart] [--no-shortcut]`: unattended install.
 #[cfg(windows)]
 fn quiet_setup(args: &[String]) -> Result<(), String> {
     let pairing = match args.iter().position(|a| a == "--code").and_then(|i| args.get(i + 1)) {
@@ -189,7 +191,7 @@ fn quiet_setup(args: &[String]) -> Result<(), String> {
         None if args.iter().any(|a| a == "--warp") => setup::Pairing::Warp,
         None => setup::Pairing::Keep,
     };
-    let opts = setup::Options { pairing, autostart: !args.iter().any(|a| a == "--no-autostart") };
+    let opts = setup::Options { pairing, quiet: true, no_shortcut: args.iter().any(|a| a == "--no-shortcut"), autostart: !args.iter().any(|a| a == "--no-autostart") };
     let msg = setup::install(&opts, &|n, text| println!("[{n}/{}] {text}", setup::STEPS))?;
     if !msg.is_empty() {
         println!("{msg}");
