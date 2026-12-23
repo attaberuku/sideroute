@@ -2,6 +2,7 @@
 use crate::{
     i18n::t,
     programs::{self, Row},
+    shortcut::{self, Key, RECOMMENDED},
     tray::{self, Health, wide},
     ui::*,
 };
@@ -15,7 +16,8 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     UI::{
         Controls::{
-            DRAWITEMSTRUCT, EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL, EM_SETSEL, ODS_FOCUS, ShowScrollBar,
+            CheckRadioButton, DRAWITEMSTRUCT, EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL,
+            EM_SETSEL, ODS_FOCUS, ShowScrollBar,
         },
         Input::KeyboardAndMouse::{GetCapture, GetFocus, GetKeyState, VK_CONTROL},
         WindowsAndMessaging::*,
@@ -39,6 +41,13 @@ const CONTENT: usize = 22;
 const CODE: usize = 23;
 const PAIR: usize = 24;
 const SETUP: usize = 25;
+const RECOMMEND: usize = 26;
+const CUSTOM: usize = 27;
+const NONE: usize = 28;
+const RECORD: usize = 29;
+const MESSAGE: usize = 30;
+const SAVE: usize = 31;
+static ASK: AtomicBool = AtomicBool::new(false);
 const FINISHED: u32 = WM_APP + 32;
 static BUSY: AtomicBool = AtomicBool::new(false);
 
@@ -48,12 +57,15 @@ enum Page {
     Apps,
     Details,
     Pair,
+    Shortcut,
 }
 #[derive(Default)]
 struct Window {
     hwnd: HWND,
     tray: HWND,
     page: Page,
+    recording: bool,
+    custom: Option<Key>,
     lists: [Vec<Row>; 2],
     unpaired: bool,
 }
@@ -63,7 +75,15 @@ fn current() -> Page {
 }
 
 fn build(h: HWND) {
-    add(h, BRAND, "STATIC", "Sideroute", 0, HEADING, Some(Face::Brand));
+    add(
+        h,
+        BRAND,
+        "STATIC",
+        "Sideroute",
+        0,
+        HEADING,
+        Some(Face::Brand),
+    );
     button(h, DETAILS, t("Details", "Ayrıntılar"), Face::Details);
     add(h, BANNER, "STATIC", "", 0, LARGE, Some(Face::Banner));
     button(
@@ -102,7 +122,9 @@ fn build(h: HWND) {
             id,
             "LISTBOX",
             name,
-            WS_TABSTOP | WS_VSCROLL | (LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_NOTIFY) as u32,
+            WS_TABSTOP
+                | WS_VSCROLL
+                | (LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_NOTIFY) as u32,
             BODY,
             None,
         )
@@ -115,7 +137,39 @@ fn build(h: HWND) {
     add(h, OTHER, "STATIC", running, 0, STRONG, None);
     list(RUNNING, running);
     add(h, HINT, "STATIC", "", 1, BODY, None); // SS_CENTER
-    button(h, MORE, t("Advanced options", "Gelişmiş seçenekler"), Face::Options);
+    for (id, name) in [
+        (
+            RECOMMEND,
+            &*format!("{}   {}", RECOMMENDED, t("(recommended)", "(önerilen)")),
+        ),
+        (CUSTOM, t("My own shortcut", "Kendi kısayolum")),
+        (NONE, t("No shortcut", "Kısayol kullanma")),
+    ] {
+        let flags = BS_AUTORADIOBUTTON as u32
+            | if id == RECOMMEND {
+                WS_TABSTOP | WS_GROUP
+            } else {
+                0
+            };
+        add(h, id, "BUTTON", name, flags, BODY, Some(Face::Radio));
+    }
+    add(
+        h,
+        RECORD,
+        "BUTTON",
+        "",
+        WS_TABSTOP | WS_GROUP,
+        STRONG,
+        Some(Face::Secondary),
+    );
+    add(h, MESSAGE, "STATIC", "", 0x80, BODY, None);
+    button(h, SAVE, t("Save", "Kaydet"), Face::Primary);
+    button(
+        h,
+        MORE,
+        t("Advanced options", "Gelişmiş seçenekler"),
+        Face::Options,
+    );
 }
 
 struct Layout {
@@ -188,6 +242,7 @@ fn layout(h: HWND) {
     let l = Layout::new(&ui);
     let page = current();
     let apps = page == Page::Apps;
+    let shortcut = page == Page::Shortcut;
     let saved = l.count != 0;
     caption(
         h,
@@ -217,7 +272,14 @@ fn layout(h: HWND) {
         l.count * l.row,
     );
     at(OTHER, l.running - if l.compact { 26 } else { 30 }, 22);
-    ui.place(h, SEARCH, M + 40, l.running + (l.search - 22) / 2, INNER - 54, 22);
+    ui.place(
+        h,
+        SEARCH,
+        M + 40,
+        l.running + (l.search - 22) / 2,
+        INNER - 54,
+        22,
+    );
     let y = l.running + l.search;
     let avail = l.bottom - y - if l.compact { 10 } else { 17 };
     // Fit complete rows to short work areas, including fractional DPI.
@@ -234,9 +296,27 @@ fn layout(h: HWND) {
         }
     }
     ui.place(h, RUNNING, M + 4, y + 1, INNER - 8, avail.max(1));
-    ui.place(h, HINT, M + 8, y + ((avail - 22) / 2).max(1), INNER - 16, 23);
+    ui.place(
+        h,
+        HINT,
+        M + 8,
+        y + ((avail - 22) / 2).max(1),
+        INNER - 16,
+        23,
+    );
     ui.place(h, MORE, M - 5, l.bottom, 212, 35);
     at(INFO, l.start, 26);
+    let row = if l.compact { 32 } else { 46 };
+    let top = l.start + if l.compact { 25 } else { 41 };
+    for (i, id) in [RECOMMEND, CUSTOM, NONE].into_iter().enumerate() {
+        ui.place(h, id, M, top + i as i32 * row, INNER - 198, row);
+    }
+    ui.place(h, RECORD, WIDTH - M - 194, top + row + 1, 194, row - 2);
+    at(MESSAGE, top + 3 * row + 5, 46);
+    ui.place(h, SAVE, WIDTH - M - 140, l.bottom, 140, 35);
+    for id in [RECOMMEND, CUSTOM, NONE, RECORD, MESSAGE, SAVE] {
+        crate::ui::show(h, id, shortcut);
+    }
     ui.place(
         h,
         CONTENT,
@@ -254,8 +334,17 @@ fn layout(h: HWND) {
         unsafe {
             let rows = SendMessageW(list, LB_GETCOUNT, 0, 0);
             let height = SendMessageW(list, LB_GETITEMHEIGHT, 0, 0);
-            ShowScrollBar(list, SB_VERT, (rows * height > client(list).bottom as isize) as i32);
-            RedrawWindow(list, null(), null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+            ShowScrollBar(
+                list,
+                SB_VERT,
+                (rows * height > client(list).bottom as isize) as i32,
+            );
+            RedrawWindow(
+                list,
+                null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_ERASE | RDW_FRAME,
+            );
         }
     }
     for (id, on) in [
@@ -274,7 +363,7 @@ fn layout(h: HWND) {
         (CONTENT, page == Page::Details),
         (CODE, page == Page::Pair),
         (PAIR, page == Page::Pair),
-        (MORE, page != Page::Pair),
+        (MORE, apps || page == Page::Details),
     ] {
         crate::ui::show(h, id, on);
     }
@@ -284,6 +373,7 @@ fn layout(h: HWND) {
 }
 
 fn switch(h: HWND, page: Page) {
+    stop_recording(h);
     UI.with_borrow_mut(|u| u.page = page);
     caption(
         h,
@@ -297,13 +387,21 @@ fn switch(h: HWND, page: Page) {
     caption(
         h,
         INFO,
-        if page == Page::Pair {
+        if page == Page::Shortcut {
+            t(
+                "Switch the active app in or out of the VPN.",
+                "Etkin uygulama için VPN’i aç veya kapat.",
+            )
+        } else if page == Page::Pair {
             t(
                 "Paste the pairing code from your server.",
                 "Sunucundan aldığın eşleştirme kodunu yapıştır.",
             )
         } else {
-            t("Processes and live connections", "Süreçler ve canlı bağlantılar")
+            t(
+                "Processes and live connections",
+                "Süreçler ve canlı bağlantılar",
+            )
         },
     );
     caption(h, CODE, "");
@@ -314,6 +412,7 @@ fn switch(h: HWND, page: Page) {
         match page {
             Page::Apps => SEARCH,
             Page::Pair => CODE,
+            Page::Shortcut => SAVE,
             Page::Details => CONTENT,
         },
     );
@@ -331,7 +430,12 @@ fn paint(h: HWND, dc: HDC) {
             if l.count > 0 {
                 ui.card(
                     dc,
-                    ui.box_at(M, l.start + if l.compact { 25 } else { 30 }, INNER, l.count * l.row + 8),
+                    ui.box_at(
+                        M,
+                        l.start + if l.compact { 25 } else { 30 },
+                        INNER,
+                        l.count * l.row + 8,
+                    ),
                     false,
                 );
             }
@@ -356,13 +460,28 @@ fn paint(h: HWND, dc: HDC) {
             ui.box_at(M, l.start + 30, INNER, l.bottom - l.start - 38),
             focused == child(h, CONTENT),
         ),
-        Page::Pair => ui.card(dc, ui.box_at(M, l.start + 32, INNER, 44), focused == child(h, CODE)),
+        Page::Shortcut => (),
+        Page::Pair => ui.card(
+            dc,
+            ui.box_at(M, l.start + 32, INNER, 44),
+            focused == child(h, CODE),
+        ),
     }
-    if !l.short && current() == Page::Apps {
-        let key = ui.box_at(WIDTH - M - 102, l.bottom + 4, 102, 27);
+    if !l.short
+        && current() == Page::Apps
+        && let Some(binding) = shortcut::active()
+    {
+        let key = ui.box_at(WIDTH - M - 158, l.bottom + 4, 158, 27);
         round(dc, key, s(6), c.line);
         round(dc, inset(key, s(1)), s(5), c.bg);
-        label(dc, key, ui.fonts[SMALL], c.muted, "Ctrl + Alt + V", DT_CENTER);
+        label(
+            dc,
+            key,
+            ui.fonts[SMALL],
+            c.muted,
+            &binding.to_string().replace('+', " + "),
+            DT_CENTER,
+        );
     }
 }
 
@@ -423,7 +542,11 @@ fn update_list(h: HWND, i: usize, rows: Vec<Row>) -> bool {
         send(WM_SETREDRAW, 0, 0);
     }
     send(LB_RESETCONTENT, 0, 0);
-    let state = if i == 0 { t("On", "Açık") } else { t("Off", "Kapalı") };
+    let state = if i == 0 {
+        t("On", "Açık")
+    } else {
+        t("Off", "Kapalı")
+    };
     for row in &rows {
         let accessible = wide(&format!("{} · {state}", row.label));
         send(LB_ADDSTRING, 0, accessible.as_ptr() as _);
@@ -465,7 +588,10 @@ fn refresh(h: HWND) {
         Health::Connecting => (t("Connecting…", "Bağlanıyor…"), provider),
         Health::NotPaired => (
             t("Set up a connection", "Bağlantı kur"),
-            t("Choose WARP or your own server.", "WARP veya kendi sunucunu seç."),
+            t(
+                "Choose WARP or your own server.",
+                "WARP veya kendi sunucunu seç.",
+            ),
         ),
         Health::NoAnswer => (
             t("No response", "Yanıt yok"),
@@ -473,13 +599,16 @@ fn refresh(h: HWND) {
         ),
         Health::Error => (
             t("Routing problem", "Bağlantı sorunu"),
-            t("Open the troubleshooting report.", "Sorun giderme raporunu aç."),
+            t(
+                "Open the troubleshooting report.",
+                "Sorun giderme raporunu aç.",
+            ),
         ),
     };
     caption(h, BANNER, &format!("{title}\n{sub}"));
     match current() {
         Page::Details => return update_details(h),
-        Page::Pair => return,
+        Page::Pair | Page::Shortcut => return,
         Page::Apps => {}
     }
     if !unsafe { GetCapture() }.is_null() {
@@ -502,9 +631,15 @@ fn refresh(h: HWND) {
         h,
         HINT,
         if query.is_empty() {
-            t("Open an app to see it here.", "Açtığın uygulamalar burada görünür.")
+            t(
+                "Open an app to see it here.",
+                "Açtığın uygulamalar burada görünür.",
+            )
         } else {
-            t("No matches. Try another name.", "Sonuç yok. Başka bir ad dene.")
+            t(
+                "No matches. Try another name.",
+                "Sonuç yok. Başka bir ad dene.",
+            )
         },
     );
     if changed {
@@ -543,7 +678,8 @@ fn draw(d: &DRAWITEMSTRUCT) {
     }
     let ui = style();
     let on = d.CtlID as usize == SAVED;
-    let Some(row) = UI.with_borrow(|u| u.lists[(!on) as usize].get(d.itemID as usize).cloned()) else {
+    let Some(row) = UI.with_borrow(|u| u.lists[(!on) as usize].get(d.itemID as usize).cloned())
+    else {
         return;
     };
     let r = d.rcItem;
@@ -557,7 +693,11 @@ fn draw(d: &DRAWITEMSTRUCT) {
             round(dc, r, s(8), c.accent);
             round(dc, inset(r, s(2)), s(6), bg);
         } else if d.itemID != 0 {
-            fill(dc, rect(r.left + s(54), r.top, r.right - s(68), s(1)), c.line);
+            fill(
+                dc,
+                rect(r.left + s(54), r.top, r.right - s(68), s(1)),
+                c.line,
+            );
         }
         let cy = (r.top + r.bottom) / 2;
         if !row.icon.is_null() {
@@ -608,6 +748,113 @@ fn draw(d: &DRAWITEMSTRUCT) {
     });
 }
 
+pub fn ask_on_open() {
+    ASK.store(true, Ordering::Release);
+}
+
+pub fn recording() -> bool {
+    UI.with_borrow(|u| u.recording)
+}
+
+fn stop_recording(h: HWND) {
+    if recording() {
+        shortcut::listen(None);
+        UI.with_borrow_mut(|u| u.recording = false);
+        record_label(h);
+    }
+}
+
+fn record_label(h: HWND) {
+    let key = UI.with_borrow(|u| u.custom);
+    caption(
+        h,
+        RECORD,
+        &key.map_or_else(
+            || t("Record shortcut", "Kısayol kaydet").to_owned(),
+            |k| k.to_string(),
+        ),
+    );
+}
+
+fn edit_shortcut(h: HWND, initial: bool) {
+    let active = shortcut::active();
+    let custom = active.filter(|k| *k != RECOMMENDED);
+    UI.with_borrow_mut(|u| u.custom = custom);
+    let choice = if initial || active == Some(RECOMMENDED) {
+        RECOMMEND
+    } else if custom.is_some() {
+        CUSTOM
+    } else {
+        NONE
+    };
+    unsafe {
+        CheckRadioButton(h, RECOMMEND as _, NONE as _, choice as _);
+    }
+    caption(
+        h,
+        SAVE,
+        if initial {
+            t("Continue", "Devam et")
+        } else {
+            t("Save", "Kaydet")
+        },
+    );
+    caption(
+        h,
+        MESSAGE,
+        t(
+            "You can change this later in Advanced options.",
+            "Daha sonra Gelişmiş seçeneklerden değiştirebilirsin.",
+        ),
+    );
+    if initial && let Err(message) = shortcut::check(UI.with_borrow(|u| u.tray), RECOMMENDED) {
+        caption(h, MESSAGE, message);
+    }
+    record_label(h);
+    switch(h, Page::Shortcut);
+    caption(
+        h,
+        INFO,
+        t(
+            "Which shortcut should toggle the VPN for the active app?",
+            "Etkin uygulamanın VPN kısayolu ne olsun?",
+        ),
+    );
+}
+
+pub fn shortcut_page(tray: HWND) {
+    show(tray);
+    let h = UI.with_borrow(|u| u.hwnd);
+    if !h.is_null() {
+        edit_shortcut(h, false);
+    }
+}
+
+fn record(h: HWND) {
+    unsafe {
+        CheckRadioButton(h, RECOMMEND as _, NONE as _, CUSTOM as _);
+    }
+    if !shortcut::listen(Some(h)) {
+        caption(
+            h,
+            MESSAGE,
+            t("Could not start recording.", "Tuşlar okunamadı."),
+        );
+        return;
+    }
+    UI.with_borrow_mut(|u| u.recording = true);
+    caption(h, RECORD, t("Press keys…", "Tuşlara bas…"));
+    caption(
+        h,
+        MESSAGE,
+        t(
+            "Hold Ctrl or Alt and press a letter, digit or F1–F11.",
+            "Ctrl ya da Alt basılıyken bir harfe, rakama veya F1–F11 tuşuna bas.",
+        ),
+    );
+    focus(h, RECORD);
+}
+
 fn command(h: HWND, id: usize) {
     match id {
         DETAILS => switch(
@@ -619,6 +866,34 @@ fn command(h: HWND, id: usize) {
             },
         ),
         MORE => tray::show_menu(UI.with_borrow(|u| u.tray), Some(child(h, MORE))),
+        RECOMMEND | NONE => {
+            stop_recording(h);
+            let tray = UI.with_borrow(|u| u.tray);
+            let notice = if id == RECOMMEND {
+                shortcut::check(tray, RECOMMENDED).err()
+            } else {
+                None
+            };
+            caption(h, MESSAGE, notice.unwrap_or(""));
+        }
+        CUSTOM | RECORD => record(h),
+        SAVE => {
+            stop_recording(h);
+            let key = if checked(child(h, RECOMMEND)) {
+                Some(RECOMMENDED)
+            } else if checked(child(h, CUSTOM)) {
+                let Some(k) = UI.with_borrow(|u| u.custom) else {
+                    return record(h);
+                };
+                Some(k)
+            } else {
+                None
+            };
+            match shortcut::change(UI.with_borrow(|u| u.tray), key, true) {
+                Ok(()) => switch(h, Page::Apps),
+                Err(e) => caption(h, MESSAGE, e),
+            }
+        }
         SETUP => apply(h, || tray::pair("warp".into())),
         PAIR => {
             let code = text_of(child(h, CODE)).trim().to_owned();
@@ -642,9 +917,11 @@ fn command(h: HWND, id: usize) {
         }
         1 => {
             let focused = unsafe { GetDlgCtrlID(GetFocus()) } as usize;
-            if focused == CODE {
+            if current() == Page::Shortcut && !matches!(focused, DETAILS | RECORD) {
+                command(h, SAVE);
+            } else if focused == CODE {
                 command(h, PAIR);
-            } else if matches!(focused, DETAILS | MORE | SETUP | PAIR) {
+            } else if matches!(focused, DETAILS | MORE | SETUP | PAIR | RECORD) {
                 command(h, focused);
             }
         }
@@ -659,7 +936,29 @@ fn command(h: HWND, id: usize) {
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        shortcut::RECORDED if recording() => {
+            let result = shortcut::capture(wp, lp);
+            let tray = UI.with_borrow(|u| u.tray);
+            match result.and_then(|key| shortcut::check(tray, key).map(|_| key)) {
+                Ok(key) => {
+                    UI.with_borrow_mut(|u| u.custom = Some(key));
+                    stop_recording(h);
+                    caption(h, MESSAGE, "");
+                    focus(h, SAVE);
+                }
+                Err(e) => {
+                    UI.with_borrow_mut(|u| u.custom = None);
+                    caption(h, MESSAGE, e);
+                }
+            }
+            0
+        }
+        WM_ACTIVATE if wp & 0xffff == 0 => {
+            stop_recording(h);
+            unsafe { DefWindowProcW(h, msg, wp, lp) }
+        }
         WM_CLOSE => {
+            stop_recording(h);
             unsafe {
                 DestroyWindow(h);
             }
@@ -698,7 +997,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         WM_CTLCOLORSTATIC if unsafe { GetDlgCtrlID(lp as HWND) } == HINT as i32 => {
             style().control_color(WM_CTLCOLOREDIT, wp, lp)
         }
-        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => style().control_color(msg, wp, lp),
+        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
+            style().control_color(msg, wp, lp)
+        }
         WM_ERASEBKGND => 1,
         WM_PAINT => unsafe {
             let mut ps = PAINTSTRUCT::default();
@@ -707,9 +1008,20 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             EndPaint(h, &ps);
             0
         },
-        WM_DPICHANGED | WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE if !child(h, BRAND).is_null() => {
+        WM_DPICHANGED | WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE
+            if !child(h, BRAND).is_null() =>
+        {
             let r = (msg == WM_DPICHANGED).then(|| unsafe { *(lp as *const RECT) });
-            configure(h, if r.is_some() { (wp & 0xffff) as _ } else { style().dpi }, HEIGHT, r);
+            configure(
+                h,
+                if r.is_some() {
+                    (wp & 0xffff) as _
+                } else {
+                    style().dpi
+                },
+                HEIGHT,
+                r,
+            );
             layout(h);
             0
         }
@@ -727,7 +1039,16 @@ pub fn dialog(msg: &MSG) -> bool {
         command(h, 2);
         return true;
     }
-    if msg.message == WM_KEYDOWN && msg.wParam == b'F' as usize && unsafe { GetKeyState(VK_CONTROL as _) } < 0 {
+    if current() == Page::Shortcut
+        && matches!(msg.message, WM_KEYDOWN | WM_SYSKEYDOWN)
+        && !matches!(msg.wParam, 9 | 13 | 32 | 37..=40)
+    {
+        return true;
+    }
+    if msg.message == WM_KEYDOWN
+        && msg.wParam == b'F' as usize
+        && unsafe { GetKeyState(VK_CONTROL as _) } < 0
+    {
         if current() != Page::Apps {
             switch(h, Page::Apps);
         }
@@ -754,7 +1075,14 @@ pub fn dialog(msg: &MSG) -> bool {
                 let y = (msg.lParam >> 16) as i16 as i32;
                 if hit >> 16 == 0
                     && hit == unsafe { SendMessageW(msg.hwnd, LB_GETCURSEL, 0, 0) }
-                    && unsafe { SendMessageW(msg.hwnd, LB_GETITEMRECT, hit as _, (&mut item as *mut RECT) as _) } != -1
+                    && unsafe {
+                        SendMessageW(
+                            msg.hwnd,
+                            LB_GETITEMRECT,
+                            hit as _,
+                            (&mut item as *mut RECT) as _,
+                        )
+                    } != -1
                     && (item.top..item.bottom).contains(&y)
                 {
                     activate(h, id);
@@ -782,6 +1110,13 @@ pub fn show(tray: HWND) {
         });
         build(h);
         layout(h);
+    }
+    if ASK.swap(false, Ordering::AcqRel) {
+        // Closing the optional step leaves the shortcut disabled.
+        if let Err(message) = shortcut::change(tray, None, true) {
+            tray::notify(shortcut::title(), message, true);
+        }
+        edit_shortcut(h, true);
     }
     refresh(h);
     unsafe {

@@ -2,9 +2,9 @@
     "KPlugin": {
         "Id": "sideroute",
         "Name": "Sideroute",
-        "Description": "Moves the app of a window into the Sideroute VPN (or back) without restarting it: window menu (Alt+F3) or Meta+Alt+V.",
+        "Description": "Moves the app of a window into the Sideroute VPN (or back) without restarting it: window menu (Alt+F3) or your chosen shortcut.",
         "Authors": [{ "Name": "Sideroute contributors" }],
-        "Version": "0.3.2",
+        "Version": "0.4.0",
         "License": "MIT OR Apache-2.0",
         "Icon": "sideroute",
         "Website": "https://github.com/attaberuku/sideroute"

@@ -55,3 +55,35 @@ Details into the footer. Keep both lists independently scrollable.
 The artwork and icons are original. See the [asset notices](../windows/THIRD-PARTY-NOTICES.txt).
 Regenerate the Windows images and Linux tray copies with
 `python3 windows/assets/make-icons.py` using `rsvg-convert`.
+
+## Quick menu and VPN shortcut
+
+Both mouse buttons open the same menu. Show selected apps first, including
+saved rules for closed apps. A check means selected. The connection status
+and arch describe whether traffic can flow. Keep a short list, with search
+and the complete list one click away. The command must target the same app
+even if processes start or exit while the menu is open.
+
+Plasma needs the StatusNotifierItem flag `ItemIsMenu` to position both menus
+on Wayland. [Qt always leaves it false](https://github.com/qt/qtbase/blob/dev/src/gui/platform/unix/dbustray/qstatusnotifieritemadaptor.cpp).
+Use the distribution’s GIO bindings to export the Qt actions with that flag,
+and to talk to the [shortcut portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html).
+The chooser stays available when there is no panel.
+
+Ask once on a fresh install. Use the actual registration for labels. Keep the
+old one until a replacement works. A system can report global conflicts,
+but cannot predict every app’s local bindings.
+
+- **Windows** suggests Ctrl+Shift+F10. [Windows reserves the Windows key and F12](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey).
+  Ctrl+Alt can mean AltGr on Turkish Q and other layouts. Ctrl+Shift+V
+  conflicts with paste and [VS Code preview](https://code.visualstudio.com/docs/languages/markdown).
+  The function key also avoids [Discord’s mute and deafen shortcuts](https://support.discord.com/hc/en-us/articles/225977308--Windows-Discord-Hotkeys).
+  IDEs may still use it. Keep the existing Ctrl+Alt+V on upgrade.
+- **Linux** suggests Meta+Alt+V. It preserves the Plasma habit and leaves
+  Meta+V to the clipboard or GNOME notifications. The extra Meta key
+  distinguishes the chord from AltGr. Check availability on the actual desktop.
+- Record a single layout key (Win32 virtual key or Qt key), with modifiers.
+  X11 resolves the keysym to a server keycode when binding and checks the
+  focused window’s local XRes owner. Plasma uses KWin’s active window and
+  KGlobalAccel’s saved action. Other Wayland desktops need the version 2
+  portal and app registration. Only the chooser opens there.

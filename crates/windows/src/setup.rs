@@ -365,6 +365,8 @@ pub enum Pairing {
 pub struct Options {
     pub pairing: Pairing,
     pub autostart: bool,
+    pub quiet: bool,
+    pub no_shortcut: bool,
 }
 
 /// Runs the installation; `step(n, text)` reports progress (n of `STEPS`).
@@ -398,6 +400,7 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
     };
 
     step(3, t("Copying files...", "Dosyalar kopyalanıyor..."));
+    let upgrade = installed_exe().is_file();
     let dir = install_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -432,6 +435,7 @@ pub fn install(opts: &Options, step: &dyn Fn(u32, &str)) -> Result<String, Strin
     register_task(opts.autostart)?;
     integration::shortcut()?;
     register_uninstall()?;
+    crate::shortcut::setup(upgrade, opts.quiet, opts.no_shortcut)?;
 
     step(6, t("Waiting for the tunnel...", "Tünel bekleniyor..."));
     start_and_wait()?;
@@ -444,6 +448,7 @@ pub fn uninstall(purge: bool) -> Result<(), String> {
     let _guard = SetupGuard::acquire()?;
     stop_running()?;
     if state::dir().exists() { app::off()?; }
+    crate::shortcut::remove()?;
     task(TASK, Task::Delete)?;
     firewall(false)?;
     let _ = std::fs::remove_file(start_menu_shortcut());

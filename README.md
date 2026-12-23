@@ -34,7 +34,7 @@ You can also [set up your own server](#your-server).
 **Windows 10/11** — Download and run [SiderouteSetup.exe](https://github.com/attaberuku/sideroute/releases/latest/download/SiderouteSetup.exe).
 Choose **Install** for WARP, then **Open Sideroute**. Open the app you want to use with the VPN.
 In Sideroute, turn on its switch under **Running apps**. To return to your normal connection,
-turn it off under **Using Sideroute**. You can also press **Ctrl+Alt+V** in the app.
+turn it off under **Using Sideroute**. On first launch you can choose a shortcut or skip it.
 
 <details>
 <summary>Windows setup screen</summary>
@@ -56,8 +56,13 @@ curl -fsSL https://github.com/attaberuku/sideroute/releases/latest/download/inst
 
 On either system, press **Tab** to reach a list, use the arrow keys to pick an app and press **Space** to change its switch.
 
-On KDE Plasma 6, you can also press **Meta+Alt+V** in the app or right-click its title bar and choose
-*Toggle Sideroute for this app*.
+**Quick menu** — Click the tray icon with either mouse button. Click an app to switch the VPN on or off
+for the whole app. Checked apps come first. **Open Sideroute** takes you to the full list and search.
+
+**VPN shortcut** — On first launch, press **Continue** for the suggested keys, record your own or choose
+**No shortcut**. Change it later under **Advanced options → VPN shortcut**. Updates keep your choice.
+Windows suggests **Ctrl+Shift+F10**. Plasma 6 and supported X11 desktops suggest **Meta+Alt+V**.
+Press your chosen keys while using an app to switch that app in or out of the VPN.
 
 To check WARP, open [Cloudflare’s connection details](https://www.cloudflare.com/cdn-cgi/trace)
 in your selected browser. Look for `warp=on`. If you use your own server, look for its address next to `ip=`.
@@ -76,8 +81,8 @@ in your selected browser. Look for `warp=on`. If you use your own server, look f
   - LAN addresses (printers, NAS) stay local.
 - **Secure pairing.** Keys are generated on your device, the private key never leaves it, and the
   pairing code pins the server's certificate.
-- **Fits in.** A native window, tray icon and hotkey on Windows. A Linux desktop window and tray menu, plus a
-  window-menu entry and hotkey on KDE Plasma.
+- **Fits in.** A native Windows window, a Qt desktop app on Linux and a quick tray menu where supported.
+  Plasma 6 also adds a title-bar action.
 - **Small and open.** Written in Rust, built on WireGuard, dual-licensed MIT / Apache-2.0.
 
 ## How it works
@@ -128,22 +133,17 @@ You can switch any time:
 
 ### Windows
 
-- Open **Sideroute** from Start or left-click its tray icon. The window shows connection
+- Open **Sideroute** from Start or choose **Open Sideroute** in the tray menu. The window shows connection
   status, saved apps and a searchable list of open apps. Closing it keeps Sideroute
   running. **Details** shows the covered paths and processes. Live Internet IPv4 TCP
   routes are estimates by destination. Two apps talking to the same address and port
   can be confused. UDP is not listed. **Advanced options** contains connection settings,
   the troubleshooting report, updates and Quit.
-- **Ctrl+Alt+V** toggles the active window's app.
-- **Tray icon:** a grey dash when idle, an indigo arrow when routing apps and an orange exclamation mark for a connection problem.
-- **Right-click menu:**
-  - the status line and traffic;
-  - the apps in the tunnel (click one to remove it);
-  - *Other running apps*;
-  - WARP or pairing (copy the server's code, then choose *Pair with my server (code from clipboard)*);
-  - *Check for updates* checks GitHub on request and offers to open the download page. It never installs updates.
-  - *Troubleshooting report*;
-  - *Quit*. Quitting switches every app back to direct.
+- Upgrading from 0.3.2 keeps **Ctrl+Alt+V**. If that interferes with typing using AltGr, choose another shortcut.
+- A grey dash means idle, an indigo arrow means routing and an orange exclamation mark signals a connection problem.
+- The tray menu shows status and traffic. **Advanced options** includes WARP, pairing with a code from the clipboard,
+  the troubleshooting report and **Check for updates**. Checking opens the GitHub download page on request.
+  **Quit** returns all apps to direct connections.
 - Selecting an app in a recognized installation folder routes **all executables in that
   folder and its subfolders**. This includes updaters and renamed helpers from the first
   request while the filter is active. Discord's version folders share one rule. Store apps
@@ -165,14 +165,21 @@ You can switch any time:
   ProxiFyre and Windows Packet Filter are
   shared components. Remove them separately if no other software uses them.
 
-From an administrator terminal, run `SiderouteSetup.exe setup --quiet [--warp | --code CODE] [--no-autostart]`.
+From an administrator terminal, run `SiderouteSetup.exe setup --quiet [--warp | --code CODE] [--no-autostart] [--no-shortcut]`.
+A quiet install uses the recommendation without asking. Add `--no-shortcut` to turn it off.
 Use `SiderouteSetup.exe uninstall --quiet --purge` to also delete keys and settings.
 
 ### Linux
 
 Open **Sideroute** and turn on the switch for an app. Closing the window keeps your choices active.
-If an app is missing, open it from the desktop menu first. On Plasma 6 you can also press
-**Meta+Alt+V** in the app.
+If an app is missing, open it from the desktop menu first. On Plasma 6, you can also right-click its
+title bar and choose *Toggle Sideroute for this app*. Changes in System Settings appear in Sideroute too.
+
+On X11, the shortcut needs XCB key symbols and XRes. If the focused window has no local owner,
+Sideroute opens the chooser. On other Wayland desktops with the GlobalShortcuts v2 portal and app
+registration, the shortcut opens the chooser. Confirm the keys in the desktop dialog. The desktop
+manages its permissions and may remember them after removal. Where global shortcuts are unavailable,
+use the app window. An upgrade from 0.3.2 outside Plasma leaves the shortcut off until you choose one.
 
 #### Advanced options
 
@@ -198,14 +205,14 @@ list, even if a newer version appears during installation.
 
 The installer targets writable Debian 12+, Ubuntu 24.04+, current Fedora, Arch and openSUSE Tumbleweed systems with systemd,
 cgroup v2, sudo and a graphical polkit agent (x86_64 or aarch64). It installs distribution packages
-including PyQt6. The client has one machine-wide key, interface and firewall policy, so only one
+including PyQt6 and the Python GIO bindings. The client has one machine-wide key, interface and firewall policy, so only one
 desktop account can install it. Use a separate host for the server.
 Run the same command to upgrade and keep your pairing. To skip WARP registration, replace the
 final `bash` with `bash -s -- --no-pair`. Uninstall leaves distribution packages in place.
 On your own server, also revoke the device.
 
-The tray starts at login where supported. On stock GNOME use the application window.
-Plasma 6 also has **Meta+Alt+V** and the title-bar menu. Closing the window keeps routing active.
+The tray starts at login on Plasma and Ubuntu with AppIndicator. Without a tray, as on stock GNOME,
+Sideroute explains once how to open it from Applications. Closing the window keeps routing active.
 *Advanced options → Quit* connects directly until you reopen Sideroute or log in again.
 *Clear selections and connect all apps directly* (`sideroute off`) clears the list. Uninstall also removes saved
 choices, login startup and the local pairing.
@@ -284,7 +291,7 @@ A VPN that captures all traffic on the same computer has not been tested togethe
 
 ## Troubleshooting
 
-- **Windows:** tray icon → *Troubleshooting report*. It opens a text report with three test requests
+- **Windows:** tray icon → *Advanced options → Troubleshooting report*. It opens a text report with three test requests
   (directly through the tunnel, through Sideroute's proxy, and without the tunnel), checks whether
   any connection of a tunneled app bypasses the tunnel, and includes the logs. Attach it when
   you open an issue; your own IP address is masked in it.

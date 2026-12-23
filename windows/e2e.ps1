@@ -350,6 +350,7 @@ try {
     Assert-Trace $direct off
     Invoke-App $Setup 'setup --quiet --warp'
     Assert-Ready
+    if ((Get-Content -Raw "$data\shortcut.txt") -ne 'Ctrl+Shift+F10') { throw 'Quiet setup shortcut' }
     if (Test-Path "$env:PUBLIC\Desktop\ProxiFyre.lnk") { throw 'Unexpected ProxiFyre shortcut' }
     $rule = Get-NetFirewallRule -DisplayName 'Sideroute (UDP)'
     if (@($rule).Count -ne 1 -or ($rule | Get-NetFirewallApplicationFilter).Program -ne $app -or
@@ -425,8 +426,10 @@ try {
     Clear-Content "$data\Sideroute.log"
     # v0.1.0 inherited this attribute when run from read-only installation media.
     (Get-Item $app).IsReadOnly = $true
+    [IO.File]::WriteAllText("$data\shortcut.txt", 'Ctrl+Shift+K')
     Invoke-App $Setup 'setup --quiet'
     Assert-Ready
+    if ((Get-Content -Raw "$data\shortcut.txt") -ne 'Ctrl+Shift+K') { throw 'Shortcut changed during upgrade' }
     if ((Get-Content -Raw "$data\client.json" | ConvertFrom-Json).warp.id -ne $registration) { throw 'Registration changed' }
     Assert-Trace $selected on
     Assert-Trace $direct off
