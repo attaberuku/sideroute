@@ -136,14 +136,12 @@ class Recorder(QPushButton):
             self.stop()
             self.done(False if self.plasma and self.lost_with_modifier else None)
 
-    def keyReleaseEvent(self, event):
-        self.modifier = bool(event.modifiers())
-        super().keyReleaseEvent(event)
-
     def keyPressEvent(self, event):
         if not self.listening:
             return super().keyPressEvent(event)
-        self.modifier = bool(event.modifiers())
+        # KWin may deliver both modifier releases before a reserved chord
+        # switches focus. Keep this information for this recording only.
+        self.modifier |= bool(event.modifiers())
         if event.isAutoRepeat() or event.key() in (Qt.Key.Key_Meta, Qt.Key.Key_Control, Qt.Key.Key_Alt,
                                                   Qt.Key.Key_AltGr, Qt.Key.Key_Shift):
             return
@@ -341,6 +339,8 @@ class Shortcut:
         def submit():
             value = RECOMMENDED if recommended.isChecked() else choice if custom.isChecked() else ""
             if change(value):
+                if self.window.notice.text() in (self.conflict, self.failure):
+                    self.window.notice.hide()
                 dialog.accept()
             self.sync()
 

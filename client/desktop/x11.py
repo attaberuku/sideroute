@@ -1,7 +1,44 @@
 """An independent XCB connection. Never grab keys in an Xwayland session."""
 import ctypes as c
+import os
 from PyQt6.QtCore import QSocketNotifier, Qt
 from PyQt6.QtGui import QKeySequence
+
+
+def accelerator(text):
+    # GNOME stores accelerators as <Primary><Alt>t. Compare the modifiers
+    # independent of order, using only the keys supported by the recorder.
+    aliases = {"primary": "ctrl", "control": "ctrl", "super": "meta", "mod1": "alt"}
+    parts = text.lower().replace("<", "").split(">")
+    return {aliases.get(part, part) for part in parts}
+
+
+def gnome_reserved(text):
+    # Mutter can own a chord through XInput even when core XGrabKey succeeds.
+    # Check the user's configured accelerators too, including custom launchers.
+    if "GNOME" not in os.getenv("XDG_CURRENT_DESKTOP", "").split(":"):
+        return False
+    from gi.repository import Gio
+    source = Gio.SettingsSchemaSource.get_default()
+    wanted = set(text.lower().split("+"))
+    media = "org.gnome.settings-daemon.plugins.media-keys"
+    for name in ("org.gnome.desktop.wm.keybindings", "org.gnome.mutter.keybindings",
+                 "org.gnome.shell.keybindings", media):
+        schema = source.lookup(name, True) if source else None
+        if not schema:
+            continue
+        settings = Gio.Settings.new_full(schema, None, None)
+        for key in schema.list_keys():
+            value = settings.get_value(key)
+            if value.get_type_string() == "as" and any(accelerator(v) == wanted for v in value.unpack()):
+                return True
+        if name == media and schema.has_key("custom-keybindings"):
+            custom = source.lookup(media + ".custom-keybinding", True)
+            for path in settings["custom-keybindings"]:
+                if custom and path.startswith("/") and path.endswith("/") and "//" not in path:
+                    if accelerator(Gio.Settings.new_full(custom, None, path)["binding"]) == wanted:
+                        return True
+    return False
 
 
 class Iterator(c.Structure):
@@ -99,7 +136,7 @@ class X11:
         if text and not combo:
             return False
         changed = combo != self.binding
-        if changed and combo and not self.acquire(combo):
+        if changed and combo and (gnome_reserved(text) or not self.acquire(combo)):
             return False
         try:
             if probe:

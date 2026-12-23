@@ -7,6 +7,11 @@ sys.path.insert(0, "/usr/local/share/sideroute")
 import desktop as ui
 import shortcuts
 from unittest.mock import patch
+from x11 import accelerator, X11
+
+assert accelerator("<Primary><Alt>t") == {"ctrl", "alt", "t"}
+assert accelerator("<Shift><Super>F10") == {"shift", "meta", "f10"}
+assert accelerator("<Alt><Control>k") == {"ctrl", "alt", "k"}
 
 assert shortcuts.valid(shortcuts.RECOMMENDED)
 assert shortcuts.valid("Ctrl+Shift+K")
@@ -95,3 +100,16 @@ with patch.object(backend, "read", return_value=[ui.QKeySequence("Ctrl+Shift+K")
     assert not backend.change("Ctrl+Shift+J")
     assert [c.args[0] for c in call.call_args_list] == ["isGlobalShortcutAvailable"]
     assert backend.current == "Ctrl+Shift+K"
+
+# A compositor binding can be invisible to XGrabKey. Do not touch the
+# working grab, even briefly, when GNOME reports a reserved shortcut.
+x11 = X11.__new__(X11)
+x11.binding = (55, 72)
+x11.current = shortcuts.RECOMMENDED
+with patch.object(x11, "combo", return_value=(28, 12)), \
+     patch("x11.gnome_reserved", return_value=True), \
+     patch.object(x11, "acquire") as acquire, patch.object(x11, "drop") as drop:
+    assert not x11.change("Ctrl+Alt+T")
+    assert x11.binding == (55, 72) and x11.current == shortcuts.RECOMMENDED
+    acquire.assert_not_called()
+    drop.assert_not_called()
